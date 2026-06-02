@@ -1,0 +1,837 @@
+"""Outlook Mail Agent — reads from local Outlook via COM automation (pywin32).
+
+No Graph API permissions needed — reads directly from the desktop Outlook app.
+"""
+
+import asyncio
+import logging
+import time
+from datetime import datetime, timezone
+from config import settings
+from agents.base import BaseAgent
+
+logger = logging.getLogger("agent-hub")
+
+# Track recently deleted entry IDs so they don't reappear from COM/Deleted Items scans
+_recently_deleted: dict[str, float] = {}  # entry_id → deletion timestamp
+_DELETED_SUPPRESS_TTL = 120  # suppress for 2 minutes
+
+
+def _get_outlook():
+    """Get Outlook COM object. Outlook must be running."""
+    import pythoncom
+    import win32com.client
+    pythoncom.CoInitialize()
+    return win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
+
+
+def _check_mention(ns, body_text: str) -> bool:
+    """Check if current user is @mentioned in the email body."""
+    try:
+        user_email = getattr(ns.CurrentUser, "Address", "").lower()
+        user_name = getattr(ns.CurrentUser, "Name", "").lower()
+        body_lower = body_text.lower()
+        # Check for @name or @firstname or @email-prefix
+        has_at_name = f"@{user_name}" in body_lower
+        has_at_firstname = f"@{user_name.split()[0]}" in body_lower if user_name and ' ' in user_name else False
+        has_at_email = f"@{user_email.split('@')[0]}" in body_lower if user_email and '@' in user_email else False
+        return has_at_name or has_at_firstname or has_at_email
+    except Exception:
+        return False
+
+
+def _check_conflicts(ns, start_time, end_time) -> list[dict]:
+    """Check for conflicting calendar appointments."""
+    # Simplified - just return empty for now to avoid COM hangs
+    # TODO: Implement lightweight conflict detection
+    return []
+
+
+class OutlookAgent(BaseAgent):
+    name = "outlook"
+    poll_interval = settings.OUTLOOK_POLL_INTERVAL
+    requires_token = False  # COM-based — no Graph token needed
+    _triage_running = False
+
+    async def poll(self, token: str) -> list[dict]:
+        """Fetch recent unread emails from local Outlook, then triage in background."""
+        items = await asyncio.to_thread(_poll_inbox_sync)
+        # Kick off triage in background (non-blocking)
+        if items and not self._triage_running:
+            asyncio.create_task(self._run_triage(items))
+        return items
+
+    async def _run_triage(self, emails: list[dict]):
+        """Run AI triage in background — won't block the poll loop."""
+        from agents.triage_engine import triage_emails
+        self._triage_running = True
+        try:
+            await triage_emails(emails)
+        except Exception as e:
+            logger.warning(f"[outlook] Triage error: {e}")
+        finally:
+            self._triage_running = False
+
+
+def _poll_inbox_sync() -> list[dict]:
+    """Synchronous COM call to read inbox and deleted items for meeting requests (runs in thread)."""
+    try:
+        ns = _get_outlook()
+        inbox = ns.GetDefaultFolder(6)  # 6 = olFolderInbox
+        deleted = ns.GetDefaultFolder(3)  # 3 = olFolderDeletedItems
+        
+        results = []
+        
+        # Check inbox first
+        inbox_messages = inbox.Items
+        inbox_messages.Sort("[ReceivedTime]", True)
+        for i in range(min(20, inbox_messages.Count)):
+            msg = inbox_messages.Item(i + 1)
+            try:
+                is_read = msg.UnRead is False
+                msg_class = getattr(msg, "MessageClass", "") or ""
+                is_meeting_request = msg_class == "IPM.Schedule.Meeting.Request"
+                is_meeting_response = msg_class.startswith("IPM.Schedule.Meeting.Resp")
+                is_cancellation = msg_class == "IPM.Schedule.Meeting.Canceled"
+                meeting_response_type = ""
+                if is_meeting_response:
+                    if msg_class.endswith(".Pos"):
+                        meeting_response_type = "accepted"
+                    elif msg_class.endswith(".Neg"):
+                        meeting_response_type = "declined"
+                    elif msg_class.endswith(".Tent"):
+                        meeting_response_type = "tentative"
+                # Check if user is @mentioned
+                has_mention = _check_mention(ns, msg.Body or "")
+                
+                results.append({
+                    "id": msg.EntryID,
+                    "subject": msg.Subject or "(no subject)",
+                    "from": getattr(msg, "SenderEmailAddress", "unknown"),
+                    "from_name": getattr(msg, "SenderName", ""),
+                    "received": _com_date_to_iso(msg.ReceivedTime),
+                    "preview": (msg.Body or "")[:500].replace("\r\n", " "),
+                    "is_read": is_read,
+                    "isRead": is_read,
+                    "isMeetingRequest": is_meeting_request,
+                    "isMeetingResponse": is_meeting_response,
+                    "meetingResponseType": meeting_response_type,
+                    "isCancellation": is_cancellation,
+                    "hasMention": has_mention,
+                    "inDeletedItems": False,
+                })
+            except Exception:
+                continue
+        
+        # Check deleted items for meeting requests (modified meetings often land here)
+        # Limit to 5 most recent to avoid performance issues
+        # Only include UNREAD meeting requests to avoid showing already-responded items
+        try:
+            deleted_messages = deleted.Items
+            deleted_messages.Sort("[ReceivedTime]", True)
+            for i in range(min(5, deleted_messages.Count)):
+                msg = deleted_messages.Item(i + 1)
+                try:
+                    msg_class = getattr(msg, "MessageClass", "") or ""
+                    is_meeting_request = msg_class == "IPM.Schedule.Meeting.Request"
+                    is_cancellation = msg_class == "IPM.Schedule.Meeting.Canceled"
+                    
+                    # Only include meeting requests and cancellations from deleted items
+                    if not (is_meeting_request or is_cancellation):
+                        continue
+                    
+                    is_read = msg.UnRead is False
+                    
+                    # Skip if already read (likely already responded to)
+                    if is_read:
+                        continue
+                    
+                    has_mention = _check_mention(ns, msg.Body or "")
+                    
+                    results.append({
+                        "id": msg.EntryID,
+                        "subject": msg.Subject or "(no subject)",
+                        "from": getattr(msg, "SenderEmailAddress", "unknown"),
+                        "from_name": getattr(msg, "SenderName", ""),
+                        "received": _com_date_to_iso(msg.ReceivedTime),
+                        "preview": (msg.Body or "")[:500].replace("\r\n", " "),
+                        "is_read": is_read,
+                        "isRead": is_read,
+                        "isMeetingRequest": is_meeting_request,
+                        "isMeetingResponse": False,
+                        "meetingResponseType": "",
+                        "isCancellation": is_cancellation,
+                        "hasMention": has_mention,
+                        "inDeletedItems": True,
+                    })
+                except Exception:
+                    continue
+        except Exception as e:
+            logger.warning(f"[outlook] Error checking deleted items: {e}")
+        
+        # Sort all results by received time
+        results.sort(key=lambda x: x["received"], reverse=True)
+        
+        unread = [m for m in results if not m["is_read"]]
+        return unread if unread else results[:20]
+    except Exception as e:
+        logger.error(f"[outlook] COM error: {e}")
+        raise
+
+
+async def get_inbox(token: str = None, top: int = 20, skip: int = 0) -> list[dict]:
+    """Get inbox messages via COM."""
+    return await asyncio.to_thread(_get_inbox_sync, top, skip)
+
+
+def _get_inbox_sync(top: int = 20, skip: int = 0) -> list[dict]:
+    """Read inbox messages and deleted items meeting requests from local Outlook."""
+    ns = _get_outlook()
+    inbox = ns.GetDefaultFolder(6)
+    deleted = ns.GetDefaultFolder(3)
+    
+    # Prune expired entries from recently-deleted set
+    now = time.time()
+    expired = [eid for eid, ts in _recently_deleted.items() if now - ts > _DELETED_SUPPRESS_TTL]
+    for eid in expired:
+        del _recently_deleted[eid]
+    
+    results = []
+    
+    # Get inbox messages
+    inbox_messages = inbox.Items
+    inbox_messages.Sort("[ReceivedTime]", True)
+    start = skip
+    end = min(skip + top, inbox_messages.Count)
+    for i in range(start, end):
+        msg = inbox_messages.Item(i + 1)
+        try:
+            # Skip recently-deleted items (COM may return stale data)
+            if getattr(msg, "EntryID", "") in _recently_deleted:
+                continue
+            msg_class = getattr(msg, "MessageClass", "") or ""
+            is_meeting_request = msg_class == "IPM.Schedule.Meeting.Request"
+            is_meeting_response = msg_class.startswith("IPM.Schedule.Meeting.Resp")
+            is_cancellation = msg_class == "IPM.Schedule.Meeting.Canceled"
+            is_meeting = is_meeting_request or is_meeting_response or is_cancellation
+            meeting_response_type = ""
+            if is_meeting_response:
+                if msg_class.endswith(".Pos"):
+                    meeting_response_type = "accepted"
+                elif msg_class.endswith(".Neg"):
+                    meeting_response_type = "declined"
+                elif msg_class.endswith(".Tent"):
+                    meeting_response_type = "tentative"
+                else:
+                    meeting_response_type = "unknown"
+            meeting_info = {}
+            if is_meeting:
+                try:
+                    appt = msg.GetAssociatedAppointment(False) if hasattr(msg, "GetAssociatedAppointment") else None
+                    if appt:
+                        start_iso = _com_date_to_iso(appt.Start)
+                        end_iso = _com_date_to_iso(appt.End)
+                        conflicts = _check_conflicts(ns, appt.Start, appt.End) if is_meeting_request else []
+                        meeting_info = {
+                            "start": start_iso,
+                            "end": end_iso,
+                            "location": getattr(appt, "Location", "") or "",
+                            "organizer": getattr(appt, "Organizer", "") or "",
+                            "requiredAttendees": getattr(appt, "RequiredAttendees", "") or "",
+                            "conflicts": conflicts,
+                        }
+                except Exception:
+                    pass
+            results.append({
+                "id": msg.EntryID,
+                "subject": msg.Subject or "(no subject)",
+                "conversationTopic": getattr(msg, "ConversationTopic", "") or "",
+                "conversationIndex": getattr(msg, "ConversationIndex", "") or "",
+                "from": {
+                    "emailAddress": {
+                        "address": getattr(msg, "SenderEmailAddress", "unknown"),
+                        "name": getattr(msg, "SenderName", ""),
+                    }
+                },
+                "receivedDateTime": _com_date_to_iso(msg.ReceivedTime),
+                "bodyPreview": (msg.Body or "")[:200].replace("\r\n", " "),
+                "isRead": msg.UnRead is False,
+                "isMeetingRequest": is_meeting_request,
+                "isMeetingResponse": is_meeting_response,
+                "meetingResponseType": meeting_response_type,
+                "isCancellation": is_cancellation,
+                "meetingInfo": meeting_info,
+                "body": {"content": getattr(msg, "HTMLBody", msg.Body or ""), "contentType": "html" if getattr(msg, "HTMLBody", None) else "text"},
+                "hasMention": _check_mention(ns, msg.Body or ""),
+                "inDeletedItems": False,
+            })
+        except Exception:
+            continue
+    
+    # Also check deleted items for meeting requests (modified meetings often land here)
+    # Limit to 5 most recent to avoid performance issues
+    try:
+        deleted_messages = deleted.Items
+        deleted_messages.Sort("[ReceivedTime]", True)
+        for i in range(min(5, deleted_messages.Count)):
+            msg = deleted_messages.Item(i + 1)
+            try:
+                # Skip recently-deleted items
+                if getattr(msg, "EntryID", "") in _recently_deleted:
+                    continue
+                msg_class = getattr(msg, "MessageClass", "") or ""
+                is_meeting_request = msg_class == "IPM.Schedule.Meeting.Request"
+                is_cancellation = msg_class == "IPM.Schedule.Meeting.Canceled"
+                
+                # Only include meeting requests and cancellations from deleted items
+                if not (is_meeting_request or is_cancellation):
+                    continue
+                
+                # Skip if already read (likely already responded to)
+                if msg.UnRead is False:
+                    continue
+                
+                meeting_info = {}
+                try:
+                    appt = msg.GetAssociatedAppointment(False) if hasattr(msg, "GetAssociatedAppointment") else None
+                    if appt:
+                        start_iso = _com_date_to_iso(appt.Start)
+                        end_iso = _com_date_to_iso(appt.End)
+                        conflicts = []  # Disable conflict checking to avoid hangs
+                        meeting_info = {
+                            "start": start_iso,
+                            "end": end_iso,
+                            "location": getattr(appt, "Location", "") or "",
+                            "organizer": getattr(appt, "Organizer", "") or "",
+                            "requiredAttendees": getattr(appt, "RequiredAttendees", "") or "",
+                            "conflicts": conflicts,
+                        }
+                except Exception:
+                    pass
+                
+                results.append({
+                    "id": msg.EntryID,
+                    "subject": msg.Subject or "(no subject)",
+                    "conversationTopic": getattr(msg, "ConversationTopic", "") or "",
+                    "conversationIndex": getattr(msg, "ConversationIndex", "") or "",
+                    "from": {
+                        "emailAddress": {
+                            "address": getattr(msg, "SenderEmailAddress", "unknown"),
+                            "name": getattr(msg, "SenderName", ""),
+                        }
+                    },
+                    "receivedDateTime": _com_date_to_iso(msg.ReceivedTime),
+                    "bodyPreview": (msg.Body or "")[:200].replace("\r\n", " "),
+                    "isRead": msg.UnRead is False,
+                    "isMeetingRequest": is_meeting_request,
+                    "isMeetingResponse": False,
+                    "meetingResponseType": "",
+                    "isCancellation": is_cancellation,
+                    "meetingInfo": meeting_info,
+                    "body": {"content": getattr(msg, "HTMLBody", msg.Body or ""), "contentType": "html" if getattr(msg, "HTMLBody", None) else "text"},
+                    "hasMention": _check_mention(ns, msg.Body or ""),
+                    "inDeletedItems": True,
+                })
+            except Exception:
+                continue
+    except Exception as e:
+        logger.warning(f"[outlook] Error checking deleted items in get_inbox: {e}")
+    
+    # Sort all results by received time
+    results.sort(key=lambda x: x["receivedDateTime"], reverse=True)
+    return results[:top]
+
+
+async def get_message(token: str = None, message_id: str = "") -> dict:
+    """Get a single message by EntryID."""
+    return await asyncio.to_thread(_get_message_sync, message_id)
+
+
+def _get_message_sync(entry_id: str) -> dict:
+    ns = _get_outlook()
+    msg = ns.GetItemFromID(entry_id)
+    return {
+        "id": msg.EntryID,
+        "subject": msg.Subject or "(no subject)",
+        "from": {
+            "emailAddress": {
+                "address": getattr(msg, "SenderEmailAddress", ""),
+                "name": getattr(msg, "SenderName", ""),
+            }
+        },
+        "toRecipients": [
+            {"emailAddress": {"address": r.Address, "name": r.Name}}
+            for r in msg.Recipients
+        ],
+        "receivedDateTime": _com_date_to_iso(msg.ReceivedTime),
+        "body": {"content": getattr(msg, "HTMLBody", msg.Body or ""), "contentType": "html" if getattr(msg, "HTMLBody", None) else "text"},
+        "isRead": msg.UnRead is False,
+    }
+
+
+async def send_email(token: str = None, to: str = "", subject: str = "", body: str = "") -> bool:
+    """Send email via local Outlook."""
+    return await asyncio.to_thread(_send_email_sync, to, subject, body)
+
+
+def _send_email_sync(to: str, subject: str, body: str) -> bool:
+    import pythoncom
+    import win32com.client
+    pythoncom.CoInitialize()
+    app = win32com.client.Dispatch("Outlook.Application")
+    mail = app.CreateItem(0)  # 0 = olMailItem
+    mail.Subject = subject
+    mail.Body = body
+    for addr in to.split(","):
+        mail.Recipients.Add(addr.strip())
+    mail.Send()
+    return True
+
+
+async def reply_to_email(token: str = None, message_id: str = "", body: str = "") -> bool:
+    """Reply to email via local Outlook."""
+    return await asyncio.to_thread(_reply_sync, message_id, body)
+
+
+def _reply_sync(entry_id: str, body: str) -> bool:
+    ns = _get_outlook()
+    msg = ns.GetItemFromID(entry_id)
+    reply = msg.Reply()
+    reply.Body = body + "\n\n" + reply.Body
+    reply.Send()
+    return True
+
+
+async def mark_read(token: str = None, message_id: str = "") -> bool:
+    """Mark as read via local Outlook."""
+    return await asyncio.to_thread(_mark_read_sync, message_id)
+
+
+def _mark_read_sync(entry_id: str) -> bool:
+    ns = _get_outlook()
+    msg = ns.GetItemFromID(entry_id)
+    msg.UnRead = False
+    msg.Save()
+    return True
+
+
+# Meeting response constants
+OL_MEETING_TENTATIVE = 2
+OL_MEETING_ACCEPTED = 3
+OL_MEETING_DECLINED = 4
+
+
+async def respond_to_meeting(message_id: str = "", response: str = "accept", send_response: bool = True) -> bool:
+    """Respond to a meeting request: accept, decline, or tentative."""
+    return await asyncio.to_thread(_respond_meeting_sync, message_id, response, send_response)
+
+
+def _respond_meeting_sync(entry_id: str, response: str, send_response: bool = True) -> bool:
+    ns = _get_outlook()
+    msg = ns.GetItemFromID(entry_id)
+    try:
+        appt = msg.GetAssociatedAppointment(True)
+    except Exception:
+        appt = msg
+    response_map = {
+        "accept": OL_MEETING_ACCEPTED,
+        "decline": OL_MEETING_DECLINED,
+        "tentative": OL_MEETING_TENTATIVE,
+    }
+    resp_type = response_map.get(response, OL_MEETING_ACCEPTED)
+    
+    if send_response:
+        # Send response to organizer
+        reply = appt.Respond(resp_type, True)  # True = don't show response UI
+        if reply:
+            reply.Send()
+        else:
+            appt.Respond(resp_type, False)
+        logger.info(f"[outlook] Meeting '{msg.Subject}' — responded: {response} (sent response)")
+    else:
+        # Just update calendar, don't send response to organizer
+        appt.Respond(resp_type, False)  # False = don't send response
+        logger.info(f"[outlook] Meeting '{msg.Subject}' — responded: {response} (no response sent)")
+    
+    # Delete the meeting request from inbox after responding
+    try:
+        msg.Delete()
+        logger.info(f"[outlook] Deleted meeting request from inbox")
+    except Exception as e:
+        logger.warning(f"[outlook] Could not delete meeting request: {e}")
+    return True
+
+
+async def process_cancellation(message_id: str = "") -> bool:
+    """Process a meeting cancellation — remove from calendar and delete the message."""
+    return await asyncio.to_thread(_process_cancellation_sync, message_id)
+
+
+def _process_cancellation_sync(entry_id: str) -> bool:
+    ns = _get_outlook()
+    msg = ns.GetItemFromID(entry_id)
+    # Try to remove the associated calendar item
+    try:
+        appt = msg.GetAssociatedAppointment(False)
+        if appt:
+            appt.Delete()
+            logger.info(f"[outlook] Removed cancelled meeting '{msg.Subject}' from calendar")
+    except Exception as e:
+        logger.warning(f"[outlook] Could not remove calendar item: {e}")
+    # Delete the cancellation message
+    msg.Delete()
+    return True
+
+
+async def delete_email(message_id: str = "") -> bool:
+    """Delete (move to Deleted Items) via local Outlook."""
+    return await asyncio.to_thread(_delete_sync, message_id)
+
+
+def _delete_sync(entry_id: str) -> bool:
+    ns = _get_outlook()
+    msg = ns.GetItemFromID(entry_id)
+    msg.Delete()
+    # Track so refresh doesn't re-show from stale COM data or Deleted Items scan
+    _recently_deleted[entry_id] = time.time()
+    return True
+
+
+async def move_email(message_id: str = "", folder_path: str = "") -> bool:
+    """Move email to a specified folder via local Outlook."""
+    return await asyncio.to_thread(_move_sync, message_id, folder_path)
+
+
+def _move_sync(entry_id: str, folder_path: str) -> bool:
+    ns = _get_outlook()
+    msg = ns.GetItemFromID(entry_id)
+    target = _resolve_folder(ns, folder_path)
+    msg.Move(target)
+    # Track so refresh doesn't re-show from stale COM data
+    _recently_deleted[entry_id] = time.time()
+    return True
+
+
+def _resolve_folder(ns, folder_path: str):
+    """Resolve a folder by path like 'Inbox/Subfolder' or top-level name."""
+    parts = folder_path.replace("\\", "/").strip("/").split("/")
+    # Start from the default store root
+    root = ns.GetDefaultFolder(6).Parent  # inbox's parent = mailbox root
+    folder = root
+    for part in parts:
+        folder = folder.Folders(part)
+    return folder
+
+
+async def get_folders() -> list[dict]:
+    """Get list of mail folders from local Outlook."""
+    return await asyncio.to_thread(_get_folders_sync)
+
+
+async def search_inbox(query: str, top: int = 20) -> list[dict]:
+    """Search inbox messages by subject, sender, or body via COM Restrict."""
+    return await asyncio.to_thread(_search_inbox_sync, query, top)
+
+
+def _get_folders_sync() -> list[dict]:
+    ns = _get_outlook()
+    root = ns.GetDefaultFolder(6).Parent  # mailbox root
+    results = []
+    _walk_folders(root, "", results, depth=0, max_depth=3)
+    return results
+
+
+def _walk_folders(folder, prefix: str, results: list, depth: int, max_depth: int):
+    """Recursively list folders up to max_depth."""
+    if depth > max_depth:
+        return
+    try:
+        for i in range(folder.Folders.Count):
+            f = folder.Folders.Item(i + 1)
+            path = f"{prefix}/{f.Name}" if prefix else f.Name
+            results.append({"name": f.Name, "path": path, "depth": depth})
+            _walk_folders(f, path, results, depth + 1, max_depth)
+    except Exception:
+        pass
+
+
+def _com_date_to_iso(com_date) -> str:
+    """Convert COM date to ISO string (naive local time).
+
+    pywintypes.datetime carries misleading UTC tzinfo; strip it so the
+    browser treats the value as local time.
+    """
+    try:
+        if hasattr(com_date, "isoformat"):
+            return com_date.replace(tzinfo=None).isoformat()
+        return str(com_date)
+    except Exception:
+        return ""
+
+
+def _search_inbox_sync(query: str, top: int = 20) -> list[dict]:
+    """Search all mail folders using Outlook AdvancedSearch (uses Windows Search index)."""
+    import pythoncom
+    import win32com.client
+    import time
+    pythoncom.CoInitialize()
+    app = win32com.client.Dispatch("Outlook.Application")
+    ns = app.GetNamespace("MAPI")
+
+    # Build scope: default store root
+    store = ns.GetDefaultFolder(6).Store
+    scope = f"'{store.GetRootFolder().FolderPath}'"
+
+    q = query.replace("'", "''")
+    dasl = (
+        f"\"urn:schemas:httpmail:subject\" LIKE '%{q}%'"
+        f" OR \"urn:schemas:httpmail:fromemail\" LIKE '%{q}%'"
+        f" OR \"urn:schemas:httpmail:fromname\" LIKE '%{q}%'"
+    )
+
+    tag = f"AgentHub_{id(query)}"
+    search = app.AdvancedSearch(scope, dasl, True, tag)
+
+    # Wait for AdvancedSearch to populate results (uses Windows Search index)
+    deadline = time.time() + 12
+    prev_count = 0
+    stable_ticks = 0
+    while time.time() < deadline:
+        pythoncom.PumpWaitingMessages()
+        time.sleep(0.15)
+        cur_count = search.Results.Count
+        if cur_count > 0 and cur_count == prev_count:
+            stable_ticks += 1
+            if stable_ticks >= 3:  # count stable for ~0.5s — search is done
+                break
+        else:
+            stable_ticks = 0
+        prev_count = cur_count
+
+    results_table = search.Results
+    results = []
+    skip_folders = {"Calendar", "Deleted Items", "Tasks", "Drafts", "Junk Email", "Outbox", "Sync Issues",
+                    "Conflicts", "Local Failures", "Server Failures", "RSS Feeds"}
+    count = results_table.Count
+    for i in range(count):
+        if len(results) >= top:
+            break
+        msg = results_table.Item(i + 1)
+        try:
+            # Skip non-mail folders
+            parent_folder = ""
+            try:
+                parent_folder = msg.Parent.Name
+            except Exception:
+                pass
+            if parent_folder in skip_folders:
+                continue
+
+            msg_class = getattr(msg, "MessageClass", "") or ""
+            if not msg_class.startswith("IPM.Note") and not msg_class.startswith("IPM.Schedule"):
+                continue
+            is_meeting_request = msg_class == "IPM.Schedule.Meeting.Request"
+            is_meeting_response = msg_class.startswith("IPM.Schedule.Meeting.Resp")
+            is_cancellation = msg_class == "IPM.Schedule.Meeting.Canceled"
+            meeting_response_type = ""
+            if is_meeting_response:
+                if msg_class.endswith(".Pos"):
+                    meeting_response_type = "accepted"
+                elif msg_class.endswith(".Neg"):
+                    meeting_response_type = "declined"
+                elif msg_class.endswith(".Tent"):
+                    meeting_response_type = "tentative"
+            results.append({
+                "id": msg.EntryID,
+                "subject": msg.Subject or "(no subject)",
+                "conversationTopic": getattr(msg, "ConversationTopic", "") or "",
+                "from": {
+                    "emailAddress": {
+                        "address": getattr(msg, "SenderEmailAddress", "unknown"),
+                        "name": getattr(msg, "SenderName", ""),
+                    }
+                },
+                "receivedDateTime": _com_date_to_iso(msg.ReceivedTime),
+                "bodyPreview": (msg.Body or "")[:200].replace("\r\n", " "),
+                "isRead": msg.UnRead is False,
+                "isMeetingRequest": is_meeting_request,
+                "isMeetingResponse": is_meeting_response,
+                "meetingResponseType": meeting_response_type,
+                "isCancellation": is_cancellation,
+                "body": {"content": getattr(msg, "HTMLBody", msg.Body or ""), "contentType": "html" if getattr(msg, "HTMLBody", None) else "text"},
+                "folder": parent_folder,
+            })
+        except Exception:
+            continue
+
+    try:
+        search.Stop()
+    except Exception:
+        pass
+    return results
+
+
+# ===== Today Tile Helper Functions =====
+
+async def get_recent_emails_for_action() -> list[dict]:
+    """Get recent emails that may need action (smart scanning based on day of week)."""
+    return await asyncio.to_thread(_get_recent_emails_for_action_sync)
+
+
+def _get_recent_emails_for_action_sync() -> list[dict]:
+    """Scan inbox for recent emails excluding Deleted Items and Junk."""
+    from datetime import datetime, timedelta
+    
+    ns = _get_outlook()
+    inbox = ns.GetDefaultFolder(6)  # Inbox
+    
+    # Determine scan duration based on day of week
+    today = datetime.now()
+    if today.weekday() == 0:  # Monday
+        scan_days = 3  # Last 3 days (covers weekend)
+    elif today.weekday() in [5, 6]:  # Saturday or Sunday
+        return []  # No scanning on weekends
+    else:  # Tuesday-Friday
+        scan_days = 1  # Last 1 day
+    
+    cutoff = datetime.now() - timedelta(days=scan_days)
+    
+    try:
+        messages = inbox.Items
+        messages.Sort("[ReceivedTime]", True)
+        
+        results = []
+        for i in range(min(50, messages.Count)):  # Check last 50 messages
+            msg = messages.Item(i + 1)
+            try:
+                received = msg.ReceivedTime
+                if received < cutoff:
+                    break  # Stop scanning older messages
+                
+                # Skip meeting requests, responses, notifications
+                msg_class = getattr(msg, "MessageClass", "") or ""
+                if msg_class.startswith("IPM.Schedule.Meeting"):
+                    continue
+                
+                # Skip if already read (likely already handled)
+                if msg.UnRead is False:
+                    continue
+                
+                results.append({
+                    "id": msg.EntryID,
+                    "subject": msg.Subject or "(no subject)",
+                    "from": {
+                        "emailAddress": {
+                            "address": getattr(msg, "SenderEmailAddress", "unknown"),
+                            "name": getattr(msg, "SenderName", ""),
+                        }
+                    },
+                    "receivedDateTime": _com_date_to_iso(received),
+                    "bodyPreview": (msg.Body or "")[:300].replace("\r\n", " "),
+                    "body": msg.Body or "",
+                })
+            except Exception:
+                continue
+        
+        return results
+    except Exception as e:
+        logger.error(f"[outlook] Error getting recent emails: {e}")
+        return []
+
+
+async def get_sent_awaiting_reply() -> list[dict]:
+    """Get emails sent recently that haven't gotten replies yet."""
+    return await asyncio.to_thread(_get_sent_awaiting_reply_sync)
+
+
+def _get_sent_awaiting_reply_sync() -> list[dict]:
+    """Check Sent Items for messages without replies."""
+    from datetime import datetime, timedelta
+    
+    ns = _get_outlook()
+    sent_folder = ns.GetDefaultFolder(5)  # 5 = olFolderSentMail
+    
+    cutoff = datetime.now() - timedelta(days=2)  # Last 48 hours
+    
+    try:
+        messages = sent_folder.Items
+        messages.Sort("[SentOn]", True)
+        
+        results = []
+        for i in range(min(30, messages.Count)):
+            msg = messages.Item(i + 1)
+            try:
+                sent_date = getattr(msg, "SentOn", None)
+                if not sent_date or sent_date < cutoff:
+                    break
+                
+                # Check if conversation has replies
+                conv_index = getattr(msg, "ConversationIndex", "")
+                if not conv_index:
+                    continue
+                
+                # Simple heuristic: if this is the only message in the conversation
+                # we sent, it likely has no reply yet
+                # (More sophisticated: check inbox for replies in same conversation)
+                
+                results.append({
+                    "id": msg.EntryID,
+                    "subject": msg.Subject or "(no subject)",
+                    "to": [
+                        {"emailAddress": {"address": r.Address, "name": r.Name}}
+                        for r in msg.Recipients
+                    ],
+                    "sentDateTime": _com_date_to_iso(sent_date),
+                })
+            except Exception:
+                continue
+        
+        return results
+    except Exception as e:
+        logger.error(f"[outlook] Error getting sent emails: {e}")
+        return []
+
+
+async def get_flagged_emails() -> list[dict]:
+    """Get flagged emails from inbox."""
+    return await asyncio.to_thread(_get_flagged_emails_sync)
+
+
+def _get_flagged_emails_sync() -> list[dict]:
+    """Get all flagged items from inbox."""
+    ns = _get_outlook()
+    inbox = ns.GetDefaultFolder(6)
+    
+    try:
+        messages = inbox.Items
+        messages.Sort("[ReceivedTime]", True)
+        
+        results = []
+        for i in range(min(100, messages.Count)):
+            msg = messages.Item(i + 1)
+            try:
+                flag_status = getattr(msg, "FlagStatus", 0)
+                # 0 = NoFlag, 1 = Complete, 2 = Marked (flagged)
+                if flag_status != 2:
+                    continue
+                
+                results.append({
+                    "id": msg.EntryID,
+                    "subject": msg.Subject or "(no subject)",
+                    "from": {
+                        "emailAddress": {
+                            "address": getattr(msg, "SenderEmailAddress", "unknown"),
+                            "name": getattr(msg, "SenderName", ""),
+                        }
+                    },
+                    "receivedDateTime": _com_date_to_iso(msg.ReceivedTime),
+                    "flagDueDate": _com_date_to_iso(getattr(msg, "FlagDueBy", None)),
+                })
+            except Exception:
+                continue
+        
+        return results
+    except Exception as e:
+        logger.error(f"[outlook] Error getting flagged emails: {e}")
+        return []
+

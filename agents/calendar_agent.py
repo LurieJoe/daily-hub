@@ -1,0 +1,153 @@
+"""Calendar Agent — fetches calendar data from Outlook via COM.
+
+On-demand only (no polling) — called from API endpoints.
+"""
+
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
+
+logger = logging.getLogger("agent-hub")
+
+
+def _get_outlook():
+    """Get Outlook COM object. Outlook must be running."""
+    import pythoncom
+    import win32com.client
+    pythoncom.CoInitialize()
+    return win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
+
+
+def _com_date_to_iso(com_date) -> str:
+    """Convert COM date to ISO 8601 string (naive local time).
+
+    pywintypes.datetime objects carry a misleading UTC/GMT tzinfo even
+    though the values are actually local time.  Strip the tzinfo so the
+    browser's ``new Date()`` treats the string as local time.
+    """
+    if com_date is None:
+        return ""
+    try:
+        return com_date.replace(tzinfo=None).isoformat()
+    except Exception:
+        return ""
+
+
+def _get_calendar_items_sync(start_date: datetime, end_date: datetime) -> list[dict]:
+    """Fetch calendar appointments between start and end dates."""
+    try:
+        ns = _get_outlook()
+        calendar = ns.GetDefaultFolder(9)  # 9 = olFolderCalendar
+        appointments = calendar.Items
+        appointments.Sort("[Start]")
+        appointments.IncludeRecurrences = True
+        
+        # Filter by date range
+        filter_str = f"[Start] >= '{start_date.strftime('%m/%d/%Y')}' AND [Start] < '{end_date.strftime('%m/%d/%Y')}'"
+        filtered = appointments.Restrict(filter_str)
+        
+        results = []
+        for appt in filtered:
+            try:
+                results.append({
+                    "id": appt.EntryID,
+                    "subject": appt.Subject or "(No subject)",
+                    "start": _com_date_to_iso(appt.Start),
+                    "end": _com_date_to_iso(appt.End),
+                    "location": getattr(appt, "Location", "") or "",
+                    "organizer": getattr(appt, "Organizer", "") or "",
+                    "requiredAttendees": getattr(appt, "RequiredAttendees", "") or "",
+                    "optionalAttendees": getattr(appt, "OptionalAttendees", "") or "",
+                    "isAllDayEvent": getattr(appt, "AllDayEvent", False),
+                    "responseStatus": getattr(appt, "ResponseStatus", 0),  # 0=None, 1=Organizer, 2=Tentative, 3=Accepted, 4=Declined
+                })
+            except Exception as e:
+                logger.warning(f"[calendar] Error reading appointment: {e}")
+                continue
+        
+        return results
+    except Exception as e:
+        logger.error(f"[calendar] Error fetching calendar: {e}")
+        return []
+
+
+async def get_today_calendar() -> list[dict]:
+    """Get today's calendar appointments. Excludes tentative/maybe meetings."""
+    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    tomorrow = today + timedelta(days=1)
+    appointments = await asyncio.to_thread(_get_calendar_items_sync, today, tomorrow)
+    
+    # Filter out tentative meetings (responseStatus == 2)
+    confirmed_appointments = [appt for appt in appointments if appt.get("responseStatus", 0) != 2]
+    
+    return confirmed_appointments
+
+
+async def get_tomorrow_calendar() -> list[dict]:
+    """Get tomorrow's calendar appointments."""
+    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    tomorrow = today + timedelta(days=1)
+    day_after = tomorrow + timedelta(days=1)
+    return await asyncio.to_thread(_get_calendar_items_sync, tomorrow, day_after)
+
+
+async def get_next_workday_calendar() -> tuple[str, list[dict]]:
+    """Get next business day's calendar. On Friday, returns Monday. Returns (day_name, appointments).
+    Excludes tentative/maybe meetings."""
+    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    current_weekday = today.weekday()  # 0=Mon, 4=Fri, 5=Sat, 6=Sun
+    
+    # Determine next business day
+    if current_weekday == 4:  # Friday
+        next_day = today + timedelta(days=3)  # Monday
+    elif current_weekday == 5:  # Saturday
+        next_day = today + timedelta(days=2)  # Monday
+    elif current_weekday == 6:  # Sunday
+        next_day = today + timedelta(days=1)  # Monday
+    else:  # Monday-Thursday
+        next_day = today + timedelta(days=1)  # Tomorrow
+    
+    day_after_next = next_day + timedelta(days=1)
+    day_name = next_day.strftime('%A')  # e.g., "Monday", "Wednesday"
+    
+    appointments = await asyncio.to_thread(_get_calendar_items_sync, next_day, day_after_next)
+    
+    # Filter out tentative meetings (responseStatus == 2)
+    # Response status: 0=None, 1=Organizer, 2=Tentative, 3=Accepted, 4=Declined
+    confirmed_appointments = [appt for appt in appointments if appt.get("responseStatus", 0) != 2]
+    
+    logger.info(f"[calendar] Next workday ({day_name}): {len(confirmed_appointments)} confirmed meetings ({len(appointments) - len(confirmed_appointments)} tentative excluded)")
+    
+    return day_name, confirmed_appointments
+
+
+def detect_conflicts(appointments: list[dict]) -> list[dict]:
+    """Detect overlapping meetings in a list of appointments. Returns flattened list of conflicting meetings."""
+    conflicts = []
+    seen = set()  # Track which meetings we've already added
+    
+    for i, appt1 in enumerate(appointments):
+        for appt2 in appointments[i+1:]:
+            try:
+                start1 = datetime.fromisoformat(appt1["start"])
+                end1 = datetime.fromisoformat(appt1["end"])
+                start2 = datetime.fromisoformat(appt2["start"])
+                end2 = datetime.fromisoformat(appt2["end"])
+                
+                # Check if meetings overlap
+                if start1 < end2 and start2 < end1:
+                    # Add both meetings to conflicts list (only once each)
+                    appt1_id = appt1.get("id", appt1.get("subject", ""))
+                    appt2_id = appt2.get("id", appt2.get("subject", ""))
+                    
+                    if appt1_id not in seen:
+                        conflicts.append(appt1)
+                        seen.add(appt1_id)
+                    
+                    if appt2_id not in seen:
+                        conflicts.append(appt2)
+                        seen.add(appt2_id)
+            except Exception:
+                continue
+    
+    return conflicts

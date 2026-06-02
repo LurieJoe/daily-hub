@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Environment & secrets
+.env
+.token_cache.json
+
+# Runtime data (generated at runtime)
+agent-hub.log
+agent-hub-err.log
+triage_log.json
+triage_stats.json
+triage_suggestions.json
+teams_test.json
+inbox_entries.db
+
+# Docs build artifacts (large binaries — keep .excalidraw source files)
+docs/*.docx
+docs/*.pptx
+docs/*.png
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo

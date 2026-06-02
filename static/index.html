@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Agent Hub</title>
+    <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-extra.min.css">
+    <link rel="stylesheet" href="/static/style.css?v=20260527j">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        msblue: '#0078d4',
+                        msdark: '#1b1b1b',
+                        mscard: '#2d2d2d',
+                        mstext: '#e0e0e0',
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-msdark text-mstext min-h-screen">
+    <!-- Header -->
+    <header class="bg-gradient-to-r from-[#0078d4] to-[#005a9e] px-6 py-3 flex items-center justify-between shadow-lg">
+        <div class="flex items-center gap-3">
+            <svg class="w-7 h-7" fill="none" stroke="white" viewBox="0 0 24 24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="1" y="1" width="9.5" height="9.5" rx="2"/>
+                <rect x="1" y="13.5" width="9.5" height="9.5" rx="2"/>
+                <rect x="13.5" y="1" width="9.5" height="12.5" rx="2"/>
+                <rect x="13.5" y="16.5" width="9.5" height="6.5" rx="2"/>
+            </svg>
+            <h1 class="text-lg font-bold text-white tracking-wide">Agent Hub</h1>
+            <button onclick="launchCopilotCLI()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition ml-4" title="Launch Copilot CLI in a new terminal">⌨️ Launch Copilot CLI</button>
+            <button onclick="addAgent()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition" title="Add a new agent tile">+ Add Agent</button>
+            <div id="workspace-switcher" style="display:inline-flex;gap:2px;margin-left:16px;background:rgba(255,255,255,0.1);border-radius:6px;padding:2px">
+                <button onclick="switchWorkspace('dashboard')" data-ws="dashboard" class="ws-btn ws-active" title="Outlook, Teams, Calendar, CRM">🏠 Dashboard</button>
+                <button onclick="switchWorkspace('skills')" data-ws="skills" class="ws-btn" title="Skills & Agents">⚡ Skills</button>
+            </div>
+        </div>
+        <div class="flex items-center gap-4">
+            <button onclick="toggleTheme()" id="theme-toggle" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition" title="Toggle light/dark mode">🌙 Dark</button>
+            <button onclick="resetLayout()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition" title="Reset tile layout">⟲ Reset Layout</button>
+            <span id="auth-status" class="text-sm opacity-80">Checking...</span>
+            <button id="auth-btn" onclick="handleAuth()" class="bg-white/20 hover:bg-white/30 text-white px-4 py-1.5 rounded-md text-sm transition">
+                Sign In
+            </button>
+        </div>
+    </header>
+
+    <!-- GridStack Grid -->
+    <div class="grid-stack" id="tile-grid" style="padding:16px;max-width:1800px;margin:0 auto">
+
+        <!-- Outlook -->
+        <div class="grid-stack-item" gs-id="outlook" gs-w="3" gs-h="3" gs-x="0" gs-y="0" gs-min-w="2" gs-min-h="2" data-workspace="dashboard">
+            <div class="grid-stack-item-content"><div class="tile" data-agent="outlook">
+                <div class="tile-header drag-handle">
+                    <div class="tile-title">
+                        <span class="tile-icon tile-icon-blue">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 4.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/>
+                            </svg>
+                        </span>
+                        <h2>Outlook</h2>
+                        <span id="outlook-badge" class="badge hidden">0</span>
+                        <span id="status-outlook" class="tile-status">
+                            <span class="status-dot bg-gray-500"></span><span class="status-text">—</span>
+                        </span>
+                    </div>
+                    <div class="flex gap-2">
+                        <button onclick="refreshOutlook(); showToast('Refreshing Outlook…')" class="btn-sm">↻</button>
+                        <button onclick="showComposeEmail()" class="btn-sm btn-primary">✉ New</button>
+                    </div>
+                </div>
+                <div id="outlook-list" class="tile-content">
+                    <p class="tile-placeholder">Sign in to view inbox</p>
+                </div>
+            </div></div>
+        </div>
+
+        <!-- Teams -->
+        <div class="grid-stack-item" gs-id="teams" gs-w="3" gs-h="3" gs-x="3" gs-y="0" gs-min-w="2" gs-min-h="2" data-workspace="dashboard">
+            <div class="grid-stack-item-content"><div class="tile" data-agent="teams">
+                <div class="tile-header drag-handle">
+                    <div class="tile-title">
+                        <span class="tile-icon" style="background:rgba(124,77,255,0.15);color:#a78bfa">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
+                            </svg>
+                        </span>
+                        <h2>Teams</h2>
+                        <span id="teams-badge" class="badge hidden">0</span>
+                        <span id="status-teams" class="tile-status">
+                            <span class="status-dot bg-gray-500"></span><span class="status-text">—</span>
+                        </span>
+                    </div>
+                    <div class="flex gap-2">
+                        <button onclick="refreshTeams(true); showToast('Refreshing Teams…')" class="btn-sm">↻</button>
+                        <button onclick="showNewTeamsChat()" class="btn-sm btn-primary">💬 New</button>
+                    </div>
+                </div>
+                <div id="teams-list" class="tile-content">
+                    <p class="tile-placeholder">Loading Teams...</p>
+                </div>
+                <div style="padding:6px 10px 8px;border-top:1px solid rgba(255,255,255,0.06);display:flex;gap:6px;align-items:center">
+                    <input type="text" id="teams-quick-input" autocomplete="off" placeholder="Send message to Dan Andersen asking..."
+                        style="flex:1;font-size:0.78rem;padding:6px 10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);border-radius:6px;color:#e0e0e0;outline:none"
+                        onkeydown="if(event.key==='Enter') sendTeamsQuick()">
+                    <button onclick="sendTeamsQuick()" class="btn-sm btn-primary" style="padding:4px 10px;font-size:0.75rem" title="Send Teams chat">▸</button>
+                </div>
+            </div></div>
+        </div>
+
+        <!-- Blog Reviewer -->
+        <div class="grid-stack-item" gs-id="blog-reviewer" gs-w="2" gs-h="2" gs-x="3" gs-y="0" gs-min-w="2" gs-min-h="2" data-workspace="dashboard,skills">
+            <div class="grid-stack-item-content"><div class="tile" data-agent="blog-reviewer">
+                <div class="tile-header drag-handle">
+                    <div class="tile-title">
+                        <span class="tile-icon tile-icon-orange">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                            </svg>
+                        </span>
+                        <h2>Blog Reviewer</h2>
+                    </div>
+                    <button onclick="refreshSkillTile('blog-file-path')" class="btn-sm">↻</button>
+                </div>
+                <div class="tile-content" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+                    <p style="color:#888;font-size:0.8rem">Review and improve blog posts before publishing.</p>
+                    <input type="text" id="blog-file-path" placeholder="Paste file path (e.g., C:\Blogs\post.md)" class="modal-input" style="margin:0" onkeypress="if(event.key==='Enter'){launchSkill('blog-reviewer', this.value); event.preventDefault();}">
+                    <div style="display:flex;gap:8px">
+                        <button onclick="launchSkill('blog-reviewer', document.getElementById('blog-file-path').value)" class="btn-sm btn-primary" style="flex:1">🚀 Launch Review</button>
+                        <button onclick="launchSkill('blog-reviewer')" class="btn-sm" style="flex:1">💬 Open Skill</button>
+                    </div>
+                </div>
+            </div></div>
+        </div>
+
+        <!-- Insight Report Reviewer -->
+        <div class="grid-stack-item" gs-id="ir-reviewer" gs-w="2" gs-h="2" gs-x="5" gs-y="0" gs-min-w="2" gs-min-h="2" data-workspace="dashboard,skills">
+            <div class="grid-stack-item-content"><div class="tile" data-agent="ir-reviewer">
+                <div class="tile-header drag-handle">
+                    <div class="tile-title">
+                        <span class="tile-icon tile-icon-teal">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+                            </svg>
+                        </span>
+                        <h2>Insight Report Reviewer</h2>
+                    </div>
+                    <button onclick="refreshSkillTile('ir-file-path')" class="btn-sm">↻</button>
+                </div>
+                <div class="tile-content" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+                    <p style="color:#888;font-size:0.8rem">Review and improve Insight Reports before distribution.</p>
+                    <input type="text" id="ir-file-path" placeholder="Paste file path (e.g., C:\Reports\IR.docx)" class="modal-input" style="margin:0" onkeypress="if(event.key==='Enter'){launchSkill('insight-report-reviewer', this.value); event.preventDefault();}">
+                    <div style="display:flex;gap:8px">
+                        <button onclick="launchSkill('insight-report-reviewer', document.getElementById('ir-file-path').value)" class="btn-sm btn-primary" style="flex:1">🚀 Launch Review</button>
+                        <button onclick="launchSkill('insight-report-reviewer')" class="btn-sm" style="flex:1">💬 Open Skill</button>
+                    </div>
+                </div>
+            </div></div>
+        </div>
+
+        <!-- Blog from Transcript -->
+        <div class="grid-stack-item" gs-id="blog-from-transcript" gs-w="2" gs-h="2" gs-x="7" gs-y="0" gs-min-w="2" gs-min-h="2" data-workspace="dashboard,skills">
+            <div class="grid-stack-item-content"><div class="tile" data-agent="blog-from-transcript">
+                <div class="tile-header drag-handle">
+                    <div class="tile-title">
+                        <span class="tile-icon" style="background:rgba(236,72,153,0.15);color:#f472b6">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072M17.95 6.05a8 8 0 010 11.9M6 18l.001-6a2 2 0 012-2h.5l4.5-4v16l-4.5-4H8a2 2 0 01-2-2z"/>
+                            </svg>
+                        </span>
+                        <h2>Blog from Transcript</h2>
+                    </div>
+                </div>
+                <div class="tile-content" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+                    <p style="color:#888;font-size:0.8rem">Write a blog post from a transcript or video script.</p>
+                    <input type="text" id="transcript-file-path" placeholder="Paste transcript file path (e.g., C:\Transcripts\video.txt)" class="modal-input" style="margin:0">
+                    <div style="display:flex;gap:8px">
+                        <button onclick="launchSkill('blog-from-transcript', document.getElementById('transcript-file-path').value)" class="btn-sm btn-primary" style="flex:1">🚀 Write Blog</button>
+                        <button onclick="launchSkill('blog-from-transcript')" class="btn-sm" style="flex:1">💬 Open Skill</button>
+                    </div>
+                </div>
+            </div></div>
+        </div>
+
+        <!-- CRM Requests -->
+        <div class="grid-stack-item" gs-id="crm" gs-w="4" gs-h="3" gs-x="0" gs-y="3" gs-min-w="2" gs-min-h="2" data-workspace="dashboard">
+            <div class="grid-stack-item-content"><div class="tile" data-agent="crm">
+                <div class="tile-header drag-handle">
+                    <div class="tile-title">
+                        <span class="tile-icon tile-icon-green">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/>
+                            </svg>
+                        </span>
+                        <h2>CRM Requests</h2>
+                        <span id="crm-badge" class="badge hidden">0</span>
+                        <span id="status-crm" class="tile-status">
+                            <span class="status-dot bg-gray-500"></span><span class="status-text">—</span>
+                        </span>
+                    </div>
+                    <button onclick="refreshCRM(); showToast('Refreshing CRM…')" class="btn-sm">↻</button>
+                </div>
+                <div id="crm-filters" style="padding:4px 10px 0;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                    <span style="font-size:0.7rem;color:#888">Filter:</span>
+                    <button class="crm-filter-chip active" data-filter="all" onclick="filterCRM('all')">All</button>
+                </div>
+                <div id="crm-list" class="tile-content">
+                    <p class="tile-placeholder">Sign in to view requests</p>
+                </div>
+            </div></div>
+        </div>
+
+        <!-- Today -->
+        <div class="grid-stack-item" gs-id="today" gs-w="2" gs-h="3" gs-x="5" gs-y="3" gs-min-w="2" gs-min-h="2" data-workspace="dashboard">
+            <div class="grid-stack-item-content"><div class="tile" data-agent="today">
+                <div class="tile-header drag-handle">
+                    <div class="tile-title">
+                        <span class="tile-icon">📅</span>
+                        <h2>Today</h2>
+                    </div>
+                    <button onclick="refreshToday()" class="btn-sm">↻</button>
+                </div>
+                <div id="today-content" class="tile-content">
+                    <p class="tile-placeholder">Click ↻ to load your daily command center</p>
+                </div>
+            </div></div>
+        </div>
+
+    </div>
+
+    <!-- Email Detail Modal -->
+    <div id="mail-detail-modal" class="modal hidden">
+        <div class="modal-content" style="max-width:700px;max-height:85vh;overflow-y:auto">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">📧 Email</h3>
+                <button onclick="closeModal('mail-detail-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <div id="mail-detail-body"></div>
+        </div>
+    </div>
+
+    <!-- Teams Chat Modal -->
+    <div id="teams-chat-modal" class="modal hidden">
+        <div class="modal-content" style="max-width:600px;max-height:85vh;overflow-y:auto">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">💬 Teams Chat</h3>
+                <button onclick="closeModal('teams-chat-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <div id="teams-chat-body"></div>
+        </div>
+    </div>
+
+    <!-- Teams New Chat Modal -->
+    <div id="teams-new-chat-modal" class="modal hidden">
+        <div class="modal-content" style="max-width:500px;">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">💬 New Teams Message</h3>
+                <button onclick="closeModal('teams-new-chat-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <div class="mb-3">
+                <label class="text-xs text-gray-400 block mb-1">To (email or UPN)</label>
+                <input type="text" id="teams-new-to" class="input-field" autocomplete="off" placeholder="user@microsoft.com">
+            </div>
+            <div class="mb-3">
+                <label class="text-xs text-gray-400 block mb-1">Message</label>
+                <textarea id="teams-new-body" class="input-field" rows="4" autocomplete="off" placeholder="Type your message..."></textarea>
+            </div>
+            <div class="flex justify-end gap-2">
+                <button onclick="closeModal('teams-new-chat-modal')" class="btn-sm">Cancel</button>
+                <button onclick="sendNewTeamsChat()" class="btn-sm btn-primary">Send</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- CRM Detail Modal -->
+    <div id="crm-detail-modal" class="modal hidden">
+        <div class="modal-content" style="max-width:600px;max-height:85vh;overflow:hidden;display:flex;flex-direction:column">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">📋 CRM Request</h3>
+                <button onclick="closeModal('crm-detail-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <div id="crm-detail-body" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
+        </div>
+    </div>
+
+    <!-- Compose Email Modal -->
+    <div id="compose-modal" class="modal hidden">
+        <div class="modal-content">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">New Email</h3>
+                <button onclick="closeModal('compose-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <form id="compose-form" onsubmit="sendEmail(event)">
+                <input type="text" id="email-to" placeholder="To (comma-separated)" class="modal-input" required>
+                <input type="text" id="email-subject" placeholder="Subject" class="modal-input" required>
+                <textarea id="email-body" placeholder="Message body..." class="modal-input h-32 resize-y" required></textarea>
+                <div class="flex justify-end gap-2 mt-4">
+                    <button type="button" onclick="closeModal('compose-modal')" class="btn-sm">Cancel</button>
+                    <button type="submit" class="btn-sm btn-primary">Send</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Reply Modal -->
+    <div id="reply-modal" class="modal hidden">
+        <div class="modal-content">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">Reply</h3>
+                <button onclick="closeModal('reply-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <p id="reply-context" class="text-sm text-gray-400 mb-3 border-l-2 border-blue-400 pl-3"></p>
+            <form id="reply-form" onsubmit="replyToEmail(event)">
+                <input type="hidden" id="reply-message-id">
+                <textarea id="reply-body" placeholder="Your reply..." class="modal-input h-32 resize-y" required></textarea>
+                <div class="flex justify-end gap-2 mt-4">
+                    <button type="button" onclick="closeModal('reply-modal')" class="btn-sm">Cancel</button>
+                    <button type="submit" class="btn-sm btn-primary">Reply</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Move Email Modal -->
+    <div id="move-modal" class="modal hidden">
+        <div class="modal-content" style="max-width:400px">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">📂 Move Email</h3>
+                <button onclick="closeModal('move-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <form onsubmit="moveEmail(event)">
+                <input type="text" id="move-folder-search" placeholder="Search folders..." class="modal-input" oninput="filterMoveFolder()" autocomplete="off">
+                <select id="move-folder-select" class="modal-input" required size="8" style="height:auto">
+                    <option value="">Loading folders...</option>
+                </select>
+                <div class="flex justify-end gap-2 mt-4">
+                    <button type="button" onclick="closeModal('move-modal')" class="btn-sm">Cancel</button>
+                    <button type="submit" class="btn-sm btn-primary">Move</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Add Agent Modal -->
+    <div id="add-agent-modal" class="modal hidden">
+        <div class="modal-content" style="max-width:450px;max-height:80vh;display:flex;flex-direction:column">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">⚡ Add Agent</h3>
+                <button onclick="closeModal('add-agent-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <input type="text" id="add-agent-search" placeholder="Search skills..." class="modal-input" oninput="filterSkillList()" autocomplete="off">
+            <div id="add-agent-list" style="flex:1;overflow-y:auto;min-height:0;max-height:50vh"></div>
+        </div>
+    </div>
+
+    <!-- Teams Send Confirmation Modal -->
+    <div id="teams-send-confirm-modal" class="modal hidden" onclick="if(event.target===this)closeModal('teams-send-confirm-modal')">
+        <div class="modal-content" style="max-width:500px;">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">💬 Confirm Teams Message</h3>
+                <button onclick="closeModal('teams-send-confirm-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <div class="mb-3">
+                <label class="text-xs block mb-1" style="opacity:0.6">To</label>
+                <input type="text" id="teams-confirm-to" class="modal-input" readonly style="opacity:0.7">
+            </div>
+            <div class="mb-3 hidden" id="teams-confirm-upn-row">
+                <label class="text-xs block mb-1" style="opacity:0.6">UPN / email (not in recent chats — enter their address)</label>
+                <input type="text" id="teams-confirm-upn" class="modal-input" placeholder="user@microsoft.com">
+            </div>
+            <div class="mb-3">
+                <label class="text-xs block mb-1" style="opacity:0.6">Message (edit before sending)</label>
+                <textarea id="teams-confirm-body" class="modal-input" rows="5"></textarea>
+            </div>
+            <div class="flex justify-end gap-2">
+                <button onclick="closeModal('teams-send-confirm-modal')" class="btn-sm">Cancel</button>
+                <button onclick="confirmTeamsSend()" class="btn-sm btn-primary">✉ Send</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast notification -->
+    <div id="toast" class="toast hidden"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-all.js"></script>
+    <script src="/static/app.js?v=20260528h"></script>
+</body>
+</html>
