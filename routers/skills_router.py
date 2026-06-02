@@ -10,7 +10,19 @@ from pydantic import BaseModel
 router = APIRouter(prefix="/api/skills", tags=["skills"])
 logger = logging.getLogger("agent-hub")
 
-COPILOT_EXE = r"C:\Users\jolurie\AppData\Local\Microsoft\WinGet\Packages\GitHub.Copilot_Microsoft.Winget.Source_8wekyb3d8bbwe\copilot.exe"
+def _find_copilot_exe() -> str:
+    """Auto-discover copilot.exe from WinGet packages."""
+    winget_dir = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Packages")
+    if os.path.isdir(winget_dir):
+        for d in os.listdir(winget_dir):
+            if d.startswith("GitHub.Copilot_"):
+                candidate = os.path.join(winget_dir, d, "copilot.exe")
+                if os.path.isfile(candidate):
+                    return candidate
+    return "copilot.exe"
+
+
+COPILOT_EXE = _find_copilot_exe()
 SKILLS_DIR = os.path.expanduser(r"~\.copilot\skills")
 
 SKILL_PROMPTS = {

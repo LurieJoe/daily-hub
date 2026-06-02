@@ -9,8 +9,18 @@ A personal desktop command center that unifies **Outlook inbox**, **Teams chat**
 ## Quick Start
 
 ```powershell
-cd C:\Users\jolurie\Desktop\agent-hub
+# Clone the repo and run setup
+git clone https://github.com/jolurie_microsoft/agent-hub.git
+cd agent-hub
+setup.cmd
+```
+
+Or manually:
+
+```powershell
+cd agent-hub
 python -m pip install -r requirements.txt
+copy .env.example .env
 python main.py
 ```
 

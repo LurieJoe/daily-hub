@@ -22,7 +22,20 @@ logger = logging.getLogger("agent-hub")
 # the default executor used by COM-based data fetches.
 _ai_executor = ThreadPoolExecutor(max_workers=10, thread_name_prefix="ai-copilot")
 
-COPILOT_EXE = r"C:\Users\jolurie\AppData\Local\Microsoft\WinGet\Packages\GitHub.Copilot_Microsoft.Winget.Source_8wekyb3d8bbwe\copilot.exe"
+def _find_copilot_exe() -> str:
+    """Auto-discover copilot.exe from WinGet packages."""
+    winget_dir = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Packages")
+    if os.path.isdir(winget_dir):
+        for d in os.listdir(winget_dir):
+            if d.startswith("GitHub.Copilot_"):
+                candidate = os.path.join(winget_dir, d, "copilot.exe")
+                if os.path.isfile(candidate):
+                    return candidate
+    # Fallback: hope it's on PATH
+    return "copilot.exe"
+
+
+COPILOT_EXE = _find_copilot_exe()
 LOG_FILE = Path(__file__).parent.parent / "triage_log.json"
 SUGGESTIONS_FILE = Path(__file__).parent.parent / "triage_suggestions.json"
 STATS_FILE = Path(__file__).parent.parent / "triage_stats.json"

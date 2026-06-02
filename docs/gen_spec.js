@@ -6,7 +6,9 @@ const {
   ExternalHyperlink, ImageRun,
 } = require("docx");
 
-const OUTPUT = "C:/Users/jolurie/Desktop/agent-hub/docs/Agent-Hub-Functional-Spec.docx";
+const path = require("path");
+
+const OUTPUT = path.join(__dirname, "Agent-Hub-Functional-Spec.docx");
 
 // ── Helpers ──────────────────────────────────────────────
 const W = 9360; // content width (US Letter 1" margins)

@@ -259,7 +259,7 @@ def _format_chat(c: dict, contact_names: dict[str, str] | None = None) -> dict:
         cid = c.get("id", "")
         if contact_names and cid in contact_names:
             topic = contact_names[cid]
-        elif preview_from and "jolurie" not in preview_from.lower() and preview_from.lower() != "joe lurie":
+        elif preview_from and not _is_self(preview_from):
             # last_from is not the user, so it's the other person
             topic = preview_from
         else:
@@ -644,10 +644,30 @@ async def _build_contacts(raw_chats: list[dict] | None = None) -> list[dict]:
     return contacts
 
 
+def _get_current_user_hints() -> tuple[str, str]:
+    """Get current user's alias and display name from environment."""
+    username = os.environ.get("USERNAME", "").lower()
+    # Try to get display name from Outlook COM (cached after first call)
+    if not hasattr(_get_current_user_hints, "_display_name"):
+        try:
+            import pythoncom, win32com.client
+            pythoncom.CoInitialize()
+            ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
+            _get_current_user_hints._display_name = getattr(ns.CurrentUser, "Name", "").lower()
+        except Exception:
+            _get_current_user_hints._display_name = ""
+    return username, _get_current_user_hints._display_name
+
+
 def _is_self(name: str) -> bool:
     """Check if a name is the current user."""
     n = name.lower()
-    return "jolurie" in n or n == "joe lurie"
+    alias, display = _get_current_user_hints()
+    if alias and alias in n:
+        return True
+    if display and n == display:
+        return True
+    return False
 
 
 def _fuzzy_match(query: str, contacts: list[dict]) -> dict | None:
@@ -720,7 +740,20 @@ async def get_contacts():
 
 
 # ── AI message composition via Copilot CLI ─────────────────
-COPILOT_EXE = r"C:\Users\jolurie\AppData\Local\Microsoft\WinGet\Packages\GitHub.Copilot_Microsoft.Winget.Source_8wekyb3d8bbwe\copilot.exe"
+
+def _find_copilot_exe() -> str:
+    """Auto-discover copilot.exe from WinGet packages."""
+    winget_dir = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Packages")
+    if os.path.isdir(winget_dir):
+        for d in os.listdir(winget_dir):
+            if d.startswith("GitHub.Copilot_"):
+                candidate = os.path.join(winget_dir, d, "copilot.exe")
+                if os.path.isfile(candidate):
+                    return candidate
+    return "copilot.exe"
+
+
+COPILOT_EXE = _find_copilot_exe()
 
 
 def _compose_message_sync(instruction: str, recipient_name: str) -> str:

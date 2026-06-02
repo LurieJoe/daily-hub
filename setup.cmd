@@ -1,0 +1,112 @@
+@echo off
+setlocal enabledelayedexpansion
+cd /d "%~dp0"
+
+echo.
+echo  ============================================
+echo   Agent Hub Setup
+echo  ============================================
+echo.
+
+set "ERRORS=0"
+
+:: ── 1. Check Python ──────────────────────────────────────
+echo [1/5] Checking Python...
+python --version >nul 2>&1
+if errorlevel 1 (
+    echo  ERROR: Python not found. Install Python 3.12+ from https://www.python.org
+    echo         Make sure "Add Python to PATH" is checked during install.
+    set "ERRORS=1"
+) else (
+    for /f "tokens=2" %%v in ('python --version 2^>^&1') do echo  OK: Python %%v
+)
+
+:: ── 2. Check Outlook ─────────────────────────────────────
+echo [2/5] Checking Outlook...
+tasklist /fi "imagename eq OUTLOOK.EXE" 2>nul | findstr /i "OUTLOOK.EXE" >nul
+if errorlevel 1 (
+    echo  WARNING: Outlook is not running. The Outlook tile requires desktop Outlook.
+    echo           Start Outlook and re-run setup, or start it before launching Agent Hub.
+) else (
+    echo  OK: Outlook is running
+)
+
+:: ── 3. Check agency.exe (Teams) ──────────────────────────
+echo [3/5] Checking agency.exe ^(Teams^)...
+if exist "%APPDATA%\agency\CurrentVersion\agency.exe" (
+    echo  OK: agency.exe found
+) else (
+    echo  WARNING: agency.exe not found at %%APPDATA%%\agency\CurrentVersion\
+    echo           The Teams tile won't work without it.
+    echo           Install WorkIQ / Copilot CLI to get agency.exe.
+)
+
+:: ── 4. Install Python dependencies ───────────────────────
+echo [4/5] Installing Python dependencies...
+if "%ERRORS%"=="1" (
+    echo  SKIPPED: Python not available
+) else (
+    python -m pip install --quiet --upgrade pip 2>nul
+    python -m pip install --quiet -r requirements.txt
+    if errorlevel 1 (
+        echo  ERROR: pip install failed. Check the output above.
+        set "ERRORS=1"
+    ) else (
+        echo  OK: All dependencies installed
+    )
+)
+
+:: ── 5. Configure .env ────────────────────────────────────
+echo [5/5] Configuring environment...
+if not exist ".env" (
+    copy ".env.example" ".env" >nul
+    echo  Created .env from template. Edit it to set your CRM_BASE_URL if needed.
+) else (
+    echo  OK: .env already exists
+)
+
+echo.
+echo  ============================================
+echo   Setup complete!
+echo  ============================================
+echo.
+if "%ERRORS%"=="1" (
+    echo  Some checks failed — fix the errors above and re-run setup.cmd
+    echo.
+    pause
+    exit /b 1
+)
+
+echo  To start Agent Hub:
+echo    - Double-click start-agent-hub.vbs  (runs hidden with auto-restart)
+echo    - Or run: python main.py            (runs in this terminal)
+echo.
+echo  Then open http://localhost:5050 in your browser.
+echo.
+
+:: ── Optional: Add to Windows Startup ─────────────────────
+set /p STARTUP="Add Agent Hub to Windows Startup so it runs on login? (Y/N): "
+if /i "%STARTUP%"=="Y" (
+    set "STARTUP_DIR=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
+    set "VBS_PATH=%~dp0start-agent-hub.vbs"
+
+    :: Create a shortcut in the Startup folder via temp VBS
+    > "%TEMP%\create-shortcut.vbs" (
+        echo Set oWS = WScript.CreateObject^("WScript.Shell"^)
+        echo sLinkFile = "!STARTUP_DIR!\Agent Hub.lnk"
+        echo Set oLink = oWS.CreateShortcut^(sLinkFile^)
+        echo oLink.TargetPath = "wscript.exe"
+        echo oLink.Arguments = """!VBS_PATH!"""
+        echo oLink.WorkingDirectory = "%~dp0"
+        echo oLink.Description = "Agent Hub - Personal Dashboard"
+        echo oLink.Save
+    )
+    cscript //nologo "%TEMP%\create-shortcut.vbs"
+    del "%TEMP%\create-shortcut.vbs"
+    echo  Added to Startup! Agent Hub will start automatically on login.
+) else (
+    echo  Skipped. You can always run setup.cmd again to add it later.
+)
+
+echo.
+pause

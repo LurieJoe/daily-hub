@@ -1,7 +1,9 @@
 const pptxgen = require("pptxgenjs");
 const fs = require("fs");
 
-const OUTPUT = "C:/Users/jolurie/Desktop/agent-hub/docs/Agent-Hub-Pitch-Deck.pptx";
+const path = require("path");
+
+const OUTPUT = path.join(__dirname, "Agent-Hub-Pitch-Deck.pptx");
 
 let pres = new pptxgen();
 pres.layout = "LAYOUT_16x9";
@@ -464,7 +466,7 @@ s11.addText("Questions & Demo", {
   x: 0.8, y: 2.9, w: 8.4, h: 0.8,
   fontSize: 24, fontFace: FONT_B, color: C.accent, align: "center", margin: 0,
 });
-s11.addText("localhost:5050  |  github.com/jolurie/agent-hub", {
+s11.addText("localhost:5050  |  github.com/jolurie_microsoft/agent-hub", {
   x: 0.8, y: 4.2, w: 8.4, h: 0.5,
   fontSize: 12, fontFace: FONT_B, color: C.muted, align: "center", margin: 0,
 });
