@@ -1106,6 +1106,7 @@ async function confirmTeamsSend() {
 // ─── CRM ──────────────────────────────────────────────────
 async function refreshCRM() {
     const list = document.getElementById('crm-list');
+    if (!list) return;  // CRM tile not present
     // Only show loading placeholder if tile is empty (avoid flicker on re-poll)
     if (!list.children.length || list.querySelector('.tile-placeholder')) {
         list.innerHTML = '<p class="tile-placeholder" style="animation:pulse 1.5s infinite">Loading...</p>';
@@ -1615,10 +1616,6 @@ async function addAgent() {
 const HARDCODED_TILES = {
     'outlook': 'Outlook Inbox',
     'teams': 'Teams',
-    'blog-reviewer': 'Blog Reviewer',
-    'ir-reviewer': 'Insight Report Reviewer',
-    'blog-from-transcript': 'Blog from Transcript',
-    'crm': 'CRM Requests',
     'today': 'Today'
 };
 
