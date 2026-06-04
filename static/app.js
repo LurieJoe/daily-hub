@@ -1582,6 +1582,7 @@ function initGrid() {
 }
 
 function resetLayout() {
+    if (!confirm('Reset layout to defaults? This will remove all added skill tiles, custom positions, and workspace assignments.')) return;
     localStorage.removeItem(_wsLayoutKey('dashboard'));
     localStorage.removeItem(_wsLayoutKey('skills'));
     localStorage.removeItem(ADDED_SKILLS_KEY);
