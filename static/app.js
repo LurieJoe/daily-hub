@@ -1539,6 +1539,16 @@ function initGrid() {
         resizable: { handles: 'se,sw,e,w,s' },
     }, '#tile-grid');
 
+    // First-run: hide CRM tile for new installs (no saved layout = new user)
+    const FIRST_RUN_KEY = 'agent-hub-initialized';
+    if (!localStorage.getItem(FIRST_RUN_KEY)) {
+        localStorage.setItem(FIRST_RUN_KEY, '1');
+        const defaultHidden = ['crm'];
+        const existing = JSON.parse(localStorage.getItem(REMOVED_TILES_KEY) || '[]');
+        const merged = [...new Set([...existing, ...defaultHidden])];
+        localStorage.setItem(REMOVED_TILES_KEY, JSON.stringify(merged));
+    }
+
     // Remove hardcoded tiles the user previously deleted
     const removedTiles = JSON.parse(localStorage.getItem(REMOVED_TILES_KEY) || '[]');
     removedTiles.forEach(id => {
@@ -1617,6 +1627,7 @@ async function addAgent() {
 const HARDCODED_TILES = {
     'outlook': 'Outlook Inbox',
     'teams': 'Teams',
+    'crm': 'CRM Requests',
     'today': 'Today'
 };
 

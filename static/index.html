@@ -115,6 +115,34 @@
             </div></div>
         </div>
 
+        <!-- CRM Requests (hidden by default for new installs — restorable via Add Agent) -->
+        <div class="grid-stack-item" gs-id="crm" gs-w="4" gs-h="3" gs-x="0" gs-y="3" gs-min-w="2" gs-min-h="2" data-workspace="dashboard">
+            <div class="grid-stack-item-content"><div class="tile" data-agent="crm">
+                <div class="tile-header drag-handle">
+                    <div class="tile-title">
+                        <span class="tile-icon tile-icon-green">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/>
+                            </svg>
+                        </span>
+                        <h2>CRM Requests</h2>
+                        <span id="crm-badge" class="badge hidden">0</span>
+                        <span id="status-crm" class="tile-status">
+                            <span class="status-dot bg-gray-500"></span><span class="status-text">—</span>
+                        </span>
+                    </div>
+                    <button onclick="refreshCRM(); showToast('Refreshing CRM…')" class="btn-sm">↻</button>
+                </div>
+                <div id="crm-filters" style="padding:4px 10px 0;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                    <span style="font-size:0.7rem;color:#888">Filter:</span>
+                    <button class="crm-filter-chip active" data-filter="all" onclick="filterCRM('all')">All</button>
+                </div>
+                <div id="crm-list" class="tile-content">
+                    <p class="tile-placeholder">Sign in to view requests</p>
+                </div>
+            </div></div>
+        </div>
+
         <!-- Today -->
         <div class="grid-stack-item" gs-id="today" gs-w="2" gs-h="3" gs-x="5" gs-y="3" gs-min-w="2" gs-min-h="2" data-workspace="dashboard">
             <div class="grid-stack-item-content"><div class="tile" data-agent="today">
@@ -288,6 +316,6 @@
     <div id="toast" class="toast hidden"></div>
 
     <script src="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-all.js"></script>
-    <script src="/static/app.js?v=20260603b"></script>
+    <script src="/static/app.js?v=20260604a"></script>
 </body>
 </html>
