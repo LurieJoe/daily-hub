@@ -141,7 +141,7 @@ If the server was left running from a previous session, `main.py` automatically 
 - **Minimize tiles** — hover to reveal minimize button, collapses tile to header only (persisted across reloads)
 - **Close tiles** — remove tiles you don't need (restorable via Add Agent)
 - **Light/dark theme toggle** (persisted)
-- **Reset layout** button to restore default arrangement
+- **Reset layout** button to restore default arrangement (Outlook, Teams, Today only — confirmation required). Theme preference is preserved.
 - **Real-time updates** via Server-Sent Events (SSE)
 
 ---
