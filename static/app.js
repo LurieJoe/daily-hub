@@ -1263,10 +1263,11 @@ async function refreshAgentStatus() {
             if (agent.running && !agent.last_error) {
                 dot.className = 'status-dot bg-green-400';
                 const countStr = agent.last_poll ? `OK (${agent.item_count})` : 'Starting...';
-                // If count changed, refresh the tile
-                const prev = text.textContent;
                 text.textContent = countStr;
-                if (prev !== countStr && agent.last_poll) {
+                // Refresh tile whenever the backend has polled since our last check
+                const pollKey = `_lastPoll_${agent.name}`;
+                if (agent.last_poll && agent.last_poll !== window[pollKey]) {
+                    window[pollKey] = agent.last_poll;
                     if (agent.name === 'outlook') refreshOutlook();
                     else if (agent.name === 'crm') refreshCRM();
                 }
