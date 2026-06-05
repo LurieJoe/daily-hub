@@ -6,12 +6,16 @@ On-demand only (no polling) — called from API endpoints.
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
+from agents.outlook_agent import _outlook_com_lock
 
 logger = logging.getLogger("agent-hub")
 
 
 def _get_outlook():
-    """Get Outlook COM object. Outlook must be running."""
+    """Get Outlook COM object. Outlook must be running.
+
+    Caller MUST hold _outlook_com_lock.
+    """
     import pythoncom
     import win32com.client
     pythoncom.CoInitialize()
@@ -35,40 +39,41 @@ def _com_date_to_iso(com_date) -> str:
 
 def _get_calendar_items_sync(start_date: datetime, end_date: datetime) -> list[dict]:
     """Fetch calendar appointments between start and end dates."""
-    try:
-        ns = _get_outlook()
-        calendar = ns.GetDefaultFolder(9)  # 9 = olFolderCalendar
-        appointments = calendar.Items
-        appointments.Sort("[Start]")
-        appointments.IncludeRecurrences = True
-        
-        # Filter by date range
-        filter_str = f"[Start] >= '{start_date.strftime('%m/%d/%Y')}' AND [Start] < '{end_date.strftime('%m/%d/%Y')}'"
-        filtered = appointments.Restrict(filter_str)
-        
-        results = []
-        for appt in filtered:
-            try:
-                results.append({
-                    "id": appt.EntryID,
-                    "subject": appt.Subject or "(No subject)",
-                    "start": _com_date_to_iso(appt.Start),
-                    "end": _com_date_to_iso(appt.End),
-                    "location": getattr(appt, "Location", "") or "",
-                    "organizer": getattr(appt, "Organizer", "") or "",
-                    "requiredAttendees": getattr(appt, "RequiredAttendees", "") or "",
-                    "optionalAttendees": getattr(appt, "OptionalAttendees", "") or "",
-                    "isAllDayEvent": getattr(appt, "AllDayEvent", False),
-                    "responseStatus": getattr(appt, "ResponseStatus", 0),  # 0=None, 1=Organizer, 2=Tentative, 3=Accepted, 4=Declined
-                })
-            except Exception as e:
-                logger.warning(f"[calendar] Error reading appointment: {e}")
-                continue
-        
-        return results
-    except Exception as e:
-        logger.error(f"[calendar] Error fetching calendar: {e}")
-        return []
+    with _outlook_com_lock:
+        try:
+            ns = _get_outlook()
+            calendar = ns.GetDefaultFolder(9)  # 9 = olFolderCalendar
+            appointments = calendar.Items
+            appointments.Sort("[Start]")
+            appointments.IncludeRecurrences = True
+            
+            # Filter by date range
+            filter_str = f"[Start] >= '{start_date.strftime('%m/%d/%Y')}' AND [Start] < '{end_date.strftime('%m/%d/%Y')}'"
+            filtered = appointments.Restrict(filter_str)
+            
+            results = []
+            for appt in filtered:
+                try:
+                    results.append({
+                        "id": appt.EntryID,
+                        "subject": appt.Subject or "(No subject)",
+                        "start": _com_date_to_iso(appt.Start),
+                        "end": _com_date_to_iso(appt.End),
+                        "location": getattr(appt, "Location", "") or "",
+                        "organizer": getattr(appt, "Organizer", "") or "",
+                        "requiredAttendees": getattr(appt, "RequiredAttendees", "") or "",
+                        "optionalAttendees": getattr(appt, "OptionalAttendees", "") or "",
+                        "isAllDayEvent": getattr(appt, "AllDayEvent", False),
+                        "responseStatus": getattr(appt, "ResponseStatus", 0),  # 0=None, 1=Organizer, 2=Tentative, 3=Accepted, 4=Declined
+                    })
+                except Exception as e:
+                    logger.warning(f"[calendar] Error reading appointment: {e}")
+                    continue
+            
+            return results
+        except Exception as e:
+            logger.error(f"[calendar] Error fetching calendar: {e}")
+            return []
 
 
 async def get_today_calendar() -> list[dict]:

@@ -71,18 +71,34 @@ function renderOutlook(messages) {
         return;
     }
 
-    // Store messages for click handlers (avoids inline ID issues)
+    // Store messages for click handlers — both by index (for ordered display) and by ID (for safe action targeting)
     window._outlookMessages = messages;
+    window._outlookMessagesById = new Map(messages.map(m => [m.id, m]));
+
+    // Render generation guard — prevent stale async suggestion fetches from overwriting newer renders
+    if (!window._outlookRenderId) window._outlookRenderId = 0;
+    const renderId = ++window._outlookRenderId;
 
     // Fetch triage suggestions and render with them
     fetch('/api/outlook/triage/suggestions?_t=' + Date.now())
         .then(r => r.json())
-        .then(data => { window._triageSuggestions = data.suggestions || {}; _renderMailItems(messages, window._triageSuggestions); })
-        .catch(() => { window._triageSuggestions = {}; _renderMailItems(messages, {}); });
+        .then(data => {
+            if (renderId !== window._outlookRenderId) return; // stale render, skip
+            window._triageSuggestions = data.suggestions || {};
+            _renderMailItems(messages, window._triageSuggestions);
+        })
+        .catch(() => {
+            if (renderId !== window._outlookRenderId) return;
+            window._triageSuggestions = {};
+            _renderMailItems(messages, {});
+        });
 }
 
 function _renderMailItems(messages, suggestions) {
     const list = document.getElementById('outlook-list');
+
+    // Helper: safely embed message ID in onclick attributes
+    const eid = (id) => escAttr(JSON.stringify(id));
 
     // Group messages by conversation topic
     const conversations = new Map();
@@ -97,9 +113,9 @@ function _renderMailItems(messages, suggestions) {
     list.innerHTML = Array.from(conversations.entries()).map(([topic, items]) => {
         const newest = items[0]; // already sorted by received time desc
         const m = newest.msg;
-        const idx = newest.idx;
+        const mid = eid(m.id);
         const sug = suggestions[m.id];
-        const sugHtml = sug ? _renderSuggestionBadge(idx, sug) : '';
+        const sugHtml = sug ? _renderSuggestionBadge(m.id, sug) : '';
         const count = items.length;
         const hasUnread = items.some(i => !i.msg.isRead);
 
@@ -111,7 +127,7 @@ function _renderMailItems(messages, suggestions) {
                 : m.isMeetingResponse ? `<span style="background:rgba(168,85,247,0.15);color:#c084fc;font-size:0.7rem;padding:1px 6px;border-radius:4px;margin-left:6px">📋 ${m.meetingResponseType === 'accepted' ? 'Accepted' : m.meetingResponseType === 'declined' ? 'Declined' : m.meetingResponseType === 'tentative' ? 'Tentative' : 'Response'}</span>`
                 : m.isMeetingRequest ? '<span style="background:rgba(96,165,250,0.15);color:#60a5fa;font-size:0.7rem;padding:1px 6px;border-radius:4px;margin-left:6px">📅 Meeting</span>' : '';
             return `
-            <div class="mail-item ${m.isRead ? '' : 'unread'}" data-mail-idx="${idx}" onclick="showMailDetail(${idx})">
+            <div class="mail-item ${m.isRead ? '' : 'unread'}" data-mail-id="${mid}" onclick="showMailDetail(${mid})">
                 ${sugHtml}
                 <div class="flex justify-between items-start">
                     <div class="mail-from">${escHtml(m.from?.emailAddress?.name || m.from?.emailAddress?.address || 'Unknown')}${mentionTag}${deletedTag}${meetingTag}</div>
@@ -121,34 +137,35 @@ function _renderMailItems(messages, suggestions) {
                 ${m.isMeetingRequest && m.meetingInfo?.start ? `<div style="font-size:0.7rem;color:#60a5fa;margin-top:2px">🕐 ${formatMeetingTime(m.meetingInfo.start)}${m.meetingInfo.location ? ' · 📍 ' + escHtml(m.meetingInfo.location) : ''}${m.meetingInfo.conflicts && m.meetingInfo.conflicts.length > 0 ? ` · <span style="color:#f87171;font-weight:600">⚠️ ${m.meetingInfo.conflicts.length} conflict${m.meetingInfo.conflicts.length > 1 ? 's' : ''}</span>` : ''}</div>` : ''}
                 <div class="mail-preview">${escHtml(m.bodyPreview || '')}</div>
                 <div class="flex gap-2 mt-2 flex-wrap">${m.isCancellation ? `
-                        <button onclick="event.stopPropagation(); processCancellation(${idx})" class="btn-sm text-xs" style="color:#f87171">❌ Remove from Calendar</button>
+                        <button onclick="event.stopPropagation(); processCancellation(${mid})" class="btn-sm text-xs" style="color:#f87171">❌ Remove from Calendar</button>
                     ` : m.isMeetingResponse ? `
-                        <button onclick="event.stopPropagation(); deleteEmail(${idx})" class="btn-sm text-xs" style="color:#f87171">🗑️ Delete</button>
+                        <button onclick="event.stopPropagation(); deleteEmail(${mid})" class="btn-sm text-xs" style="color:#f87171">🗑️ Delete</button>
                     ` : m.isMeetingRequest ? `
-                        <button onclick="event.stopPropagation(); respondToMeeting(${idx}, 'accept')" class="btn-sm text-xs" style="color:#4ade80">✅ Accept</button>
-                        <button onclick="event.stopPropagation(); respondToMeeting(${idx}, 'tentative')" class="btn-sm text-xs" style="color:#facc15">❓ Maybe</button>
-                        <button onclick="event.stopPropagation(); respondToMeeting(${idx}, 'decline')" class="btn-sm text-xs" style="color:#f87171">❌ Decline</button>
+                        <button onclick="event.stopPropagation(); respondToMeeting(${mid}, 'accept')" class="btn-sm text-xs" style="color:#4ade80">✅ Accept</button>
+                        <button onclick="event.stopPropagation(); respondToMeeting(${mid}, 'tentative')" class="btn-sm text-xs" style="color:#facc15">❓ Maybe</button>
+                        <button onclick="event.stopPropagation(); respondToMeeting(${mid}, 'decline')" class="btn-sm text-xs" style="color:#f87171">❌ Decline</button>
                     ` : `
-                        <button onclick="event.stopPropagation(); showReplyModal(${idx})" class="btn-sm text-xs">↩ Reply</button>
+                        <button onclick="event.stopPropagation(); showReplyModal(${mid})" class="btn-sm text-xs">↩ Reply</button>
                     `}
-                    ${!m.isRead ? `<button onclick="event.stopPropagation(); markRead(${idx})" class="btn-sm text-xs">✓ Read</button>` : ''}
-                    <button onclick="event.stopPropagation(); showMoveModal(${idx})" class="btn-sm text-xs" style="color:#facc15">📂 Move</button>
-                    <button onclick="event.stopPropagation(); deleteEmail(${idx})" class="btn-sm text-xs" style="color:#f87171">🗑️</button>
+                    ${!m.isRead ? `<button onclick="event.stopPropagation(); markRead(${mid})" class="btn-sm text-xs">✓ Read</button>` : ''}
+                    <button onclick="event.stopPropagation(); showMoveModal(${mid})" class="btn-sm text-xs" style="color:#facc15">📂 Move</button>
+                    <button onclick="event.stopPropagation(); deleteEmail(${mid})" class="btn-sm text-xs" style="color:#f87171">🗑️</button>
                 </div>
             </div>
             `;
         }
 
         // Conversation group — show newest with count badge, expandable
-        const convId = 'conv-' + idx;
+        const convId = 'conv-' + newest.idx;
         const threadItems = items.map(i => {
             const im = i.msg;
+            const imid = eid(im.id);
             const iSug = suggestions[im.id];
-            const iSugHtml = iSug ? _renderSuggestionBadge(i.idx, iSug) : '';
+            const iSugHtml = iSug ? _renderSuggestionBadge(im.id, iSug) : '';
             const iMentionTag = im.hasMention ? '<span style="background:rgba(251,191,36,0.15);color:#fbbf24;font-size:0.7rem;padding:1px 6px;border-radius:4px;margin-left:6px">@ Mention</span>' : '';
             const iDeletedTag = im.inDeletedItems ? '<span style="background:rgba(239,68,68,0.15);color:#f87171;font-size:0.7rem;padding:1px 6px;border-radius:4px;margin-left:6px">🗑️ Deleted Items</span>' : '';
             return `
-            <div class="mail-item ${im.isRead ? '' : 'unread'}" data-mail-idx="${i.idx}" onclick="showMailDetail(${i.idx})" style="margin-left:16px;border-left:2px solid rgba(0,120,212,0.3);padding-left:8px">
+            <div class="mail-item ${im.isRead ? '' : 'unread'}" data-mail-id="${imid}" onclick="showMailDetail(${imid})" style="margin-left:16px;border-left:2px solid rgba(0,120,212,0.3);padding-left:8px">
                 ${iSugHtml}
                 <div class="flex justify-between items-start">
                     <div class="mail-from">${escHtml(im.from?.emailAddress?.name || im.from?.emailAddress?.address || 'Unknown')}${iMentionTag}${iDeletedTag}</div>
@@ -156,10 +173,10 @@ function _renderMailItems(messages, suggestions) {
                 </div>
                 <div class="mail-preview">${escHtml(im.bodyPreview || '')}</div>
                 <div class="flex gap-2 mt-2">
-                    <button onclick="event.stopPropagation(); showReplyModal(${i.idx})" class="btn-sm text-xs">↩ Reply</button>
-                    ${!im.isRead ? `<button onclick="event.stopPropagation(); markRead(${i.idx})" class="btn-sm text-xs">✓ Read</button>` : ''}
-                    <button onclick="event.stopPropagation(); showMoveModal(${i.idx})" class="btn-sm text-xs" style="color:#facc15">📂 Move</button>
-                    <button onclick="event.stopPropagation(); deleteEmail(${i.idx})" class="btn-sm text-xs" style="color:#f87171">🗑️</button>
+                    <button onclick="event.stopPropagation(); showReplyModal(${imid})" class="btn-sm text-xs">↩ Reply</button>
+                    ${!im.isRead ? `<button onclick="event.stopPropagation(); markRead(${imid})" class="btn-sm text-xs">✓ Read</button>` : ''}
+                    <button onclick="event.stopPropagation(); showMoveModal(${imid})" class="btn-sm text-xs" style="color:#facc15">📂 Move</button>
+                    <button onclick="event.stopPropagation(); deleteEmail(${imid})" class="btn-sm text-xs" style="color:#f87171">🗑️</button>
                 </div>
             </div>`;
         }).join('');
@@ -194,34 +211,35 @@ function toggleConversation(convId) {
     if (el) el.classList.toggle('hidden');
 }
 
-function _renderSuggestionBadge(idx, sug) {
+function _renderSuggestionBadge(messageId, sug) {
     const colors = { delete: '#f87171', move: '#facc15', reply: '#60a5fa' };
     const icons = { delete: '🗑️', move: '📂', reply: '↩' };
     const color = colors[sug.action] || '#888';
     const icon = icons[sug.action] || '🤖';
     const conf = sug.confidence === 'high' ? '●' : '○';
+    const mid = escAttr(JSON.stringify(messageId));
 
     let acceptAction = '';
-    if (sug.action === 'delete') acceptAction = `acceptTriageDelete(${idx})`;
-    else if (sug.action === 'move') acceptAction = `acceptTriageMove(${idx}, '${escAttr(sug.folder || '')}')`;
-    else if (sug.action === 'reply') acceptAction = `acceptTriageReply(${idx}, ${JSON.stringify(sug.draft || '').replace(/'/g, "\\'")})`;
+    if (sug.action === 'delete') acceptAction = `acceptTriageDelete(${mid})`;
+    else if (sug.action === 'move') acceptAction = `acceptTriageMove(${mid}, '${escAttr(sug.folder || '')}')`;
+    else if (sug.action === 'reply') acceptAction = `acceptTriageReply(${mid}, ${JSON.stringify(sug.draft || '').replace(/'/g, "\\'")})`;
 
     return `
         <div onclick="event.stopPropagation()" class="triage-suggestion" style="display:flex;align-items:center;gap:6px;padding:4px 8px;margin-bottom:4px;border-radius:6px;background:rgba(${sug.action === 'delete' ? '248,113,113' : sug.action === 'move' ? '250,204,21' : '96,165,250'},0.1);font-size:0.75rem">
             <span style="color:${color}">${conf} ${icon} AI: ${escHtml(sug.action)}${sug.folder ? ' → ' + escHtml(sug.folder) : ''}</span>
             <span style="color:#888;flex:1">${escHtml(sug.reason)}</span>
             <button onclick="event.stopPropagation(); ${acceptAction}" class="btn-sm text-xs" style="color:#4ade80;padding:2px 6px">✅</button>
-            <button onclick="event.stopPropagation(); dismissSuggestion(${idx})" class="btn-sm text-xs" style="color:#888;padding:2px 6px">✖</button>
+            <button onclick="event.stopPropagation(); dismissSuggestion(${mid})" class="btn-sm text-xs" style="color:#888;padding:2px 6px">✖</button>
         </div>
     `;
 }
 
-async function acceptTriageDelete(idx) {
-    const m = window._outlookMessages[idx];
+async function acceptTriageDelete(messageId) {
+    const m = window._outlookMessagesById?.get(messageId);
     if (!m) return;
     try {
         // Remove from DOM immediately so user sees instant feedback
-        const row = document.querySelector(`[data-mail-idx="${idx}"]`);
+        const row = document.querySelector(`[data-mail-id="${escAttr(JSON.stringify(messageId))}"]`);
         if (row) row.remove();
         // Track locally so refresh filters it out even if COM returns stale data
         if (!window._deletedMailIds) window._deletedMailIds = new Set();
@@ -242,9 +260,9 @@ async function acceptTriageDelete(idx) {
     }
 }
 
-async function acceptTriageMove(idx, folder) {
-    const m = window._outlookMessages[idx];
-    if (!m || !folder) { showMoveModal(idx); return; }
+async function acceptTriageMove(messageId, folder) {
+    const m = window._outlookMessagesById?.get(messageId);
+    if (!m || !folder) { showMoveModal(messageId); return; }
     try {
         const resp = await fetch(`/api/outlook/messages/${encodeURIComponent(m.id)}/move`, {
             method: 'POST',
@@ -262,8 +280,8 @@ async function acceptTriageMove(idx, folder) {
     }
 }
 
-async function acceptTriageReply(idx, draft) {
-    const m = window._outlookMessages[idx];
+async function acceptTriageReply(messageId, draft) {
+    const m = window._outlookMessagesById?.get(messageId);
     if (!m) return;
     document.getElementById('reply-message-id').value = m.id;
     document.getElementById('reply-context').textContent = `Re: ${m.subject || '(no subject)'}`;
@@ -271,8 +289,8 @@ async function acceptTriageReply(idx, draft) {
     document.getElementById('reply-modal').classList.remove('hidden');
 }
 
-async function dismissSuggestion(idx) {
-    const m = window._outlookMessages[idx];
+async function dismissSuggestion(messageId) {
+    const m = window._outlookMessagesById?.get(messageId);
     if (!m) return;
     const sug = window._triageSuggestions?.[m.id];
     const sugAction = sug?.action || 'this';
@@ -338,9 +356,10 @@ async function dismissSuggestion(idx) {
     }
 }
 
-async function showMailDetail(idx) {
-    const m = window._outlookMessages[idx];
+async function showMailDetail(messageId) {
+    const m = window._outlookMessagesById?.get(messageId);
     if (!m) return;
+    const mid = escAttr(JSON.stringify(messageId));
     const modal = document.getElementById('mail-detail-modal');
     const content = document.getElementById('mail-detail-body');
 
@@ -386,27 +405,27 @@ async function showMailDetail(idx) {
         <iframe id="mail-body-frame" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" style="width:100%;min-height:300px;border:none;border-radius:6px;background:#fff"></iframe>
         <div style="display:flex;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.1);flex-wrap:wrap">
             ${m.isCancellation ? `
-                <button onclick="closeModal('mail-detail-modal'); processCancellation(${idx})" class="btn-sm" style="color:#f87171">❌ Remove from Calendar</button>
+                <button onclick="closeModal('mail-detail-modal'); processCancellation(${mid})" class="btn-sm" style="color:#f87171">❌ Remove from Calendar</button>
             ` : m.isMeetingResponse ? `
-                <button onclick="closeModal('mail-detail-modal'); deleteEmail(${idx})" class="btn-sm" style="background:rgba(239,68,68,0.2);color:#f87171">🗑️ Delete</button>
+                <button onclick="closeModal('mail-detail-modal'); deleteEmail(${mid})" class="btn-sm" style="background:rgba(239,68,68,0.2);color:#f87171">🗑️ Delete</button>
             ` : m.isMeetingRequest ? `
                 <div style="width:100%;display:flex;flex-direction:column;gap:8px">
                     <div style="display:flex;gap:8px;flex-wrap:wrap">
-                        <button onclick="closeModal('mail-detail-modal'); respondToMeeting(${idx}, 'accept')" class="btn-sm" style="background:rgba(34,197,94,0.2);color:#4ade80">✅ Accept</button>
-                        <button onclick="closeModal('mail-detail-modal'); respondToMeeting(${idx}, 'tentative')" class="btn-sm" style="background:rgba(234,179,8,0.2);color:#facc15">❓ Maybe</button>
-                        <button onclick="closeModal('mail-detail-modal'); respondToMeeting(${idx}, 'decline')" class="btn-sm" style="background:rgba(239,68,68,0.2);color:#f87171">❌ Decline</button>
+                        <button onclick="closeModal('mail-detail-modal'); respondToMeeting(${mid}, 'accept')" class="btn-sm" style="background:rgba(34,197,94,0.2);color:#4ade80">✅ Accept</button>
+                        <button onclick="closeModal('mail-detail-modal'); respondToMeeting(${mid}, 'tentative')" class="btn-sm" style="background:rgba(234,179,8,0.2);color:#facc15">❓ Maybe</button>
+                        <button onclick="closeModal('mail-detail-modal'); respondToMeeting(${mid}, 'decline')" class="btn-sm" style="background:rgba(239,68,68,0.2);color:#f87171">❌ Decline</button>
                     </div>
                     <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;color:#888;cursor:pointer">
-                        <input type="checkbox" id="meeting-send-response-${idx}" checked style="cursor:pointer">
+                        <input type="checkbox" id="meeting-send-response" checked style="cursor:pointer">
                         <span>Send response to organizer</span>
                     </label>
                 </div>
             ` : `
-                <button onclick="closeModal('mail-detail-modal'); showReplyModal(${idx})" class="btn-sm btn-primary">↩ Reply</button>
+                <button onclick="closeModal('mail-detail-modal'); showReplyModal(${mid})" class="btn-sm btn-primary">↩ Reply</button>
             `}
-            ${!m.isRead ? `<button onclick="markRead(${idx})" class="btn-sm">✓ Mark Read</button>` : ''}
-            <button onclick="closeModal('mail-detail-modal'); showMoveModal(${idx})" class="btn-sm" style="color:#facc15">📂 Move</button>
-            <button onclick="closeModal('mail-detail-modal'); deleteEmail(${idx})" class="btn-sm" style="color:#f87171">🗑️ Delete</button>
+            ${!m.isRead ? `<button onclick="markRead(${mid})" class="btn-sm">✓ Mark Read</button>` : ''}
+            <button onclick="closeModal('mail-detail-modal'); showMoveModal(${mid})" class="btn-sm" style="color:#facc15">📂 Move</button>
+            <button onclick="closeModal('mail-detail-modal'); deleteEmail(${mid})" class="btn-sm" style="color:#f87171">🗑️ Delete</button>
         </div>
     `;
     modal.classList.remove('hidden');
@@ -458,12 +477,12 @@ async function sendEmail(e) {
     }
 }
 
-async function respondToMeeting(idx, response) {
-    const m = window._outlookMessages[idx];
+async function respondToMeeting(messageId, response) {
+    const m = window._outlookMessagesById?.get(messageId);
     if (!m) return;
     
     // Check if user wants to send response (checkbox in detail modal)
-    const sendCheckbox = document.getElementById(`meeting-send-response-${idx}`);
+    const sendCheckbox = document.getElementById('meeting-send-response');
     let sendResponse;
     if (sendCheckbox) {
         // Detail modal — use checkbox value
@@ -518,8 +537,8 @@ async function respondToMeeting(idx, response) {
     }
 }
 
-async function processCancellation(idx) {
-    const m = window._outlookMessages[idx];
+async function processCancellation(messageId) {
+    const m = window._outlookMessagesById?.get(messageId);
     if (!m) return;
     if (!confirm(`Remove cancelled meeting "${m.subject}" from your calendar?`)) return;
     try {
@@ -537,8 +556,8 @@ async function processCancellation(idx) {
     }
 }
 
-function showReplyModal(idx) {
-    const m = window._outlookMessages[idx];
+function showReplyModal(messageId) {
+    const m = window._outlookMessagesById?.get(messageId);
     if (!m) return;
     document.getElementById('reply-message-id').value = m.id;
     document.getElementById('reply-context').textContent = `Re: ${m.subject || '(no subject)'}`;
@@ -567,8 +586,8 @@ async function replyToEmail(e) {
     }
 }
 
-async function markRead(idx) {
-    const m = window._outlookMessages[idx];
+async function markRead(messageId) {
+    const m = window._outlookMessagesById?.get(messageId);
     if (!m) return;
     try {
         await fetch(`/api/outlook/messages/${encodeURIComponent(m.id)}/read`, { method: 'POST' });
@@ -578,8 +597,8 @@ async function markRead(idx) {
     }
 }
 
-async function deleteEmail(idx) {
-    const m = window._outlookMessages[idx];
+async function deleteEmail(messageId) {
+    const m = window._outlookMessagesById?.get(messageId);
     if (!m) return;
     if (!confirm(`Delete "${m.subject || '(no subject)'}"?`)) return;
     try {
@@ -599,8 +618,8 @@ async function deleteEmail(idx) {
     }
 }
 
-async function showMoveModal(idx) {
-    window._moveMailIdx = idx;
+async function showMoveModal(messageId) {
+    window._moveMailId = messageId;
     const modal = document.getElementById('move-modal');
     const select = document.getElementById('move-folder-select');
     const search = document.getElementById('move-folder-search');
@@ -638,8 +657,7 @@ function filterMoveFolder() {
 
 async function moveEmail(e) {
     e.preventDefault();
-    const idx = window._moveMailIdx;
-    const m = window._outlookMessages[idx];
+    const m = window._outlookMessagesById?.get(window._moveMailId);
     const folderPath = document.getElementById('move-folder-select').value;
     if (!m || !folderPath) { showToast('Select a folder'); return; }
     try {

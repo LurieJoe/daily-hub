@@ -50,6 +50,9 @@ If the server was left running from a previous session, `main.py` automatically 
 ### 📧 Outlook Inbox
 - **Live inbox** with unread count badge, polling every 60 seconds
 - **Auto-refresh on wake** — detects when you return after sleep/lock and refreshes automatically
+- **COM thread safety** — all Outlook COM calls serialized through a global lock, preventing hangs from concurrent access (poll loop, triage, calendar, manual actions)
+- **Stable action targeting** — all email actions (delete, move, reply, etc.) use message IDs instead of array indices, preventing wrong-email bugs when inbox refreshes between click and action
+- **Render generation guard** — prevents stale async triage suggestion fetches from overwriting newer inbox renders
 - **Send, reply, delete, move** emails directly from the dashboard
 - **Meeting request handling** — accept, decline, or tentatively accept meeting invitations
   - **Optional response sending** — checkbox to send or not send response to organizer when accepting/declining
@@ -93,6 +96,7 @@ If the server was left running from a previous session, `main.py` automatically 
 - Distinguishes email types in triage: regular emails, meeting requests, meeting responses, cancellations
 - Meeting responses always suggest delete; meeting requests suggest accept with high confidence
 - **Dismissal feedback** — popup with quick-pick reasons + freeform, fed back to AI for learning
+- **Session cleanup** — ephemeral triage subprocess sessions are automatically cleaned from `~/.copilot/session-state/` to prevent session resume conflicts
 - Stats tracked: total calls, suggestions generated, accepted, dismissed
 
 ### 📋 CRM Request Queue *(optional — requires Dynamics 365 access)*

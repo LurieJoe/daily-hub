@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 import subprocess
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -36,11 +37,31 @@ def _find_copilot_exe() -> str:
 
 
 COPILOT_EXE = _find_copilot_exe()
+SESSION_STATE_DIR = Path.home() / ".copilot" / "session-state"
 LOG_FILE = Path(__file__).parent.parent / "triage_log.json"
 SUGGESTIONS_FILE = Path(__file__).parent.parent / "triage_suggestions.json"
 STATS_FILE = Path(__file__).parent.parent / "triage_stats.json"
 MAX_LOG_ENTRIES = 200  # rolling window of recent actions
 
+
+def _cleanup_ephemeral_sessions(sessions_before: set):
+    """Remove session dirs created by a headless copilot -p call.
+
+    Each `copilot -p` invocation creates a new session in ~/.copilot/session-state/.
+    These ephemeral sessions pile up and cause the resume picker to offer stale
+    remote sessions that always fail to reconnect.
+    """
+    try:
+        if not SESSION_STATE_DIR.is_dir():
+            return
+        sessions_after = set(SESSION_STATE_DIR.iterdir())
+        new_sessions = sessions_after - sessions_before
+        for sess_dir in new_sessions:
+            if sess_dir.is_dir():
+                shutil.rmtree(sess_dir, ignore_errors=True)
+                logger.debug(f"[triage] Cleaned up ephemeral session: {sess_dir.name}")
+    except Exception as e:
+        logger.debug(f"[triage] Session cleanup error (non-fatal): {e}")
 
 def _load_stats() -> dict:
     if STATS_FILE.exists():
@@ -244,6 +265,9 @@ Rules:
 - Return ONLY the JSON array, no other text"""
 
     try:
+        # Snapshot existing sessions so we can clean up the ephemeral one created by this call
+        sessions_before = set(SESSION_STATE_DIR.iterdir()) if SESSION_STATE_DIR.is_dir() else set()
+
         result = subprocess.run(
             [COPILOT_EXE, "-p", prompt, "-s", "--output-format", "json"],
             capture_output=True,
@@ -253,6 +277,9 @@ Rules:
             timeout=120,
             cwd=str(Path(__file__).parent.parent),
         )
+
+        # Clean up ephemeral session(s) created by this headless call
+        _cleanup_ephemeral_sessions(sessions_before)
 
         if result.returncode != 0:
             logger.error(f"[triage] Copilot CLI error: {result.stderr[:300]}")

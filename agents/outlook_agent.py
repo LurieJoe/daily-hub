@@ -5,6 +5,7 @@ No Graph API permissions needed — reads directly from the desktop Outlook app.
 
 import asyncio
 import logging
+import threading
 import time
 from datetime import datetime, timezone
 from config import settings
@@ -12,17 +13,35 @@ from agents.base import BaseAgent
 
 logger = logging.getLogger("agent-hub")
 
+# Serialize all Outlook COM access to prevent apartment-threading hangs.
+# Multiple threads calling COM simultaneously (poll, get_inbox, delete,
+# triage, calendar) can deadlock Outlook.
+_outlook_com_lock = threading.Lock()
+
 # Track recently deleted entry IDs so they don't reappear from COM/Deleted Items scans
 _recently_deleted: dict[str, float] = {}  # entry_id → deletion timestamp
 _DELETED_SUPPRESS_TTL = 120  # suppress for 2 minutes
 
 
 def _get_outlook():
-    """Get Outlook COM object. Outlook must be running."""
+    """Get Outlook COM object. Outlook must be running.
+
+    Caller MUST hold _outlook_com_lock.
+    """
     import pythoncom
     import win32com.client
     pythoncom.CoInitialize()
     return win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
+
+
+def _com_serialized(fn):
+    """Decorator: acquire _outlook_com_lock around COM-calling functions."""
+    import functools
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _outlook_com_lock:
+            return fn(*args, **kwargs)
+    return wrapper
 
 
 def _check_mention(ns, body_text: str) -> bool:
@@ -73,6 +92,7 @@ class OutlookAgent(BaseAgent):
             self._triage_running = False
 
 
+@_com_serialized
 def _poll_inbox_sync() -> list[dict]:
     """Synchronous COM call to read inbox and deleted items for meeting requests (runs in thread)."""
     try:
@@ -184,6 +204,7 @@ async def get_inbox(token: str = None, top: int = 20, skip: int = 0) -> list[dic
     return await asyncio.to_thread(_get_inbox_sync, top, skip)
 
 
+@_com_serialized
 def _get_inbox_sync(top: int = 20, skip: int = 0) -> list[dict]:
     """Read inbox messages and deleted items meeting requests from local Outlook."""
     ns = _get_outlook()
@@ -347,6 +368,7 @@ async def get_message(token: str = None, message_id: str = "") -> dict:
     return await asyncio.to_thread(_get_message_sync, message_id)
 
 
+@_com_serialized
 def _get_message_sync(entry_id: str) -> dict:
     ns = _get_outlook()
     msg = ns.GetItemFromID(entry_id)
@@ -374,6 +396,7 @@ async def send_email(token: str = None, to: str = "", subject: str = "", body: s
     return await asyncio.to_thread(_send_email_sync, to, subject, body)
 
 
+@_com_serialized
 def _send_email_sync(to: str, subject: str, body: str) -> bool:
     import pythoncom
     import win32com.client
@@ -393,6 +416,7 @@ async def reply_to_email(token: str = None, message_id: str = "", body: str = ""
     return await asyncio.to_thread(_reply_sync, message_id, body)
 
 
+@_com_serialized
 def _reply_sync(entry_id: str, body: str) -> bool:
     ns = _get_outlook()
     msg = ns.GetItemFromID(entry_id)
@@ -407,6 +431,7 @@ async def mark_read(token: str = None, message_id: str = "") -> bool:
     return await asyncio.to_thread(_mark_read_sync, message_id)
 
 
+@_com_serialized
 def _mark_read_sync(entry_id: str) -> bool:
     ns = _get_outlook()
     msg = ns.GetItemFromID(entry_id)
@@ -426,6 +451,7 @@ async def respond_to_meeting(message_id: str = "", response: str = "accept", sen
     return await asyncio.to_thread(_respond_meeting_sync, message_id, response, send_response)
 
 
+@_com_serialized
 def _respond_meeting_sync(entry_id: str, response: str, send_response: bool = True) -> bool:
     ns = _get_outlook()
     msg = ns.GetItemFromID(entry_id)
@@ -467,6 +493,7 @@ async def process_cancellation(message_id: str = "") -> bool:
     return await asyncio.to_thread(_process_cancellation_sync, message_id)
 
 
+@_com_serialized
 def _process_cancellation_sync(entry_id: str) -> bool:
     ns = _get_outlook()
     msg = ns.GetItemFromID(entry_id)
@@ -488,6 +515,7 @@ async def delete_email(message_id: str = "") -> bool:
     return await asyncio.to_thread(_delete_sync, message_id)
 
 
+@_com_serialized
 def _delete_sync(entry_id: str) -> bool:
     ns = _get_outlook()
     msg = ns.GetItemFromID(entry_id)
@@ -502,6 +530,7 @@ async def move_email(message_id: str = "", folder_path: str = "") -> bool:
     return await asyncio.to_thread(_move_sync, message_id, folder_path)
 
 
+@_com_serialized
 def _move_sync(entry_id: str, folder_path: str) -> bool:
     ns = _get_outlook()
     msg = ns.GetItemFromID(entry_id)
@@ -533,6 +562,7 @@ async def search_inbox(query: str, top: int = 20) -> list[dict]:
     return await asyncio.to_thread(_search_inbox_sync, query, top)
 
 
+@_com_serialized
 def _get_folders_sync() -> list[dict]:
     ns = _get_outlook()
     root = ns.GetDefaultFolder(6).Parent  # mailbox root
@@ -569,6 +599,7 @@ def _com_date_to_iso(com_date) -> str:
         return ""
 
 
+@_com_serialized
 def _search_inbox_sync(query: str, top: int = 20) -> list[dict]:
     """Search all mail folders using Outlook AdvancedSearch (uses Windows Search index)."""
     import pythoncom
@@ -678,6 +709,7 @@ async def get_recent_emails_for_action() -> list[dict]:
     return await asyncio.to_thread(_get_recent_emails_for_action_sync)
 
 
+@_com_serialized
 def _get_recent_emails_for_action_sync() -> list[dict]:
     """Scan inbox for recent emails excluding Deleted Items and Junk."""
     from datetime import datetime, timedelta
@@ -744,6 +776,7 @@ async def get_sent_awaiting_reply() -> list[dict]:
     return await asyncio.to_thread(_get_sent_awaiting_reply_sync)
 
 
+@_com_serialized
 def _get_sent_awaiting_reply_sync() -> list[dict]:
     """Check Sent Items for messages without replies."""
     from datetime import datetime, timedelta
@@ -797,6 +830,7 @@ async def get_flagged_emails() -> list[dict]:
     return await asyncio.to_thread(_get_flagged_emails_sync)
 
 
+@_com_serialized
 def _get_flagged_emails_sync() -> list[dict]:
     """Get all flagged items from inbox."""
     ns = _get_outlook()
