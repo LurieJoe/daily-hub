@@ -831,13 +831,24 @@ def _parse_recipient(instruction: str) -> tuple[str, str]:
       "send message to Dan Anderson about the project" → ("Dan Anderson", "about the project")
       "message Dan Anderson. Ask him about X" → ("Dan Anderson", "Ask him about X")
       "Dan Anderson: Hey what's up" → ("Dan Anderson", "Hey what's up")
+      "send message to Don Brown congratulating him" → ("Don Brown", "congratulating him")
     """
     text = instruction.strip()
 
-    # Pattern 1: "send [a] message to NAME. REST" or "send [a] message to NAME REST"
+    # Words that signal the end of a person's name and start of the intent.
+    # Broad list so we don't miss natural-language verbs/prepositions.
+    _INTENT_WORDS = (
+        r"about|ask|tell|remind|check|let|see\s+if|find\s+out|follow\s+up|"
+        r"saying|and\s+ask|congratulat|thank|wish|invit|inform|updat|notif|"
+        r"ping|regarding|re:|that|to\s+(?:ask|check|see|let|find|remind|tell|congratulate|thank)|"
+        r"with\s+(?:a|the|an|some)|if\s+|whether\s+|when\s+|where\s+|how\s+|what\s+|"
+        r"I\s+|we\s+|he\s+|she\s+|they\s+"
+    )
+
+    # Pattern 1: "send [a] message to NAME <intent_word>..." or "send ... to NAME. REST"
     m = re.match(
         r"(?:send\s+(?:a\s+)?(?:message|chat|teams?\s*(?:message|chat)?)\s+to\s+)"
-        r"(.+?)(?:\.\s*|\s*,\s*|\s+(?=(?:ask|tell|remind|check|let|about|saying|and\s+ask)))"
+        r"(.+?)(?:\.\s*|\s*,\s*|\s+(?=(?:" + _INTENT_WORDS + r")))"
         r"(.*)",
         text, re.IGNORECASE,
     )
@@ -892,7 +903,7 @@ async def compose_message(req: ComposeRequest):
 
     # 3. Check if intent is too vague (e.g. "about Agent Hub") — ask user for more detail
     action_patterns = re.compile(
-        r"^(ask|tell|remind|check|let|see if|find out|follow up|inquire|congratulate|thank|wish|invite|say|saying|mention|inform|update|notify|ping|message|write|send|share|request)",
+        r"^(ask|tell|remind|check|let|see if|find out|follow up|inquire|congratulat\w*|thank\w*|wish\w*|invit\w*|say\w*|mention\w*|inform\w*|updat\w*|notify\w*|ping\w*|messag\w*|writ\w*|send\w*|shar\w*|request\w*)",
         re.IGNORECASE,
     )
     if intent and not action_patterns.match(intent) and len(intent.split()) <= 5:
