@@ -26,9 +26,9 @@ COPILOT_EXE = _find_copilot_exe()
 SKILLS_DIR = os.path.expanduser(r"~\.copilot\skills")
 
 SKILL_PROMPTS = {
-    "blog-reviewer": "Review this blog post and provide detailed feedback for improvement before publishing.",
-    "insight-report-reviewer": "Review this Insight Report and provide feedback before distribution.",
-    "intune-cxe-request-analyzer": "Analyze this Intune CxE customer request and provide a PM resolution summary with recommended next steps.",
+    "blog-reviewer": "Invoke the blog-reviewer skill.",
+    "insight-report-reviewer": "Invoke the insight-report-reviewer skill.",
+    "intune-cxe-request-analyzer": "Invoke the intune-cxe-request-analyzer skill. Analyze this specific CxE customer request.",
 }
 
 # Skills that are internal sub-skills or workspaces (hide from Add Agent)
@@ -97,7 +97,7 @@ async def launch_copilot_cli():
 @router.post("/launch")
 async def launch_skill(req: LaunchRequest):
     """Launch Copilot CLI in a new terminal window with the skill invoked."""
-    prompt = SKILL_PROMPTS.get(req.skill, f"Run the {req.skill} skill.")
+    prompt = SKILL_PROMPTS.get(req.skill, f"Invoke the {req.skill} skill.")
     if req.context:
         prompt += f" Here are the details:\n{req.context}"
     if req.file_path:
