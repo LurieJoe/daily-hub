@@ -4,7 +4,9 @@ No Graph API permissions needed — reads directly from the desktop Outlook app.
 """
 
 import asyncio
+import json
 import logging
+import os
 import threading
 import time
 from datetime import datetime, timezone
@@ -12,6 +14,8 @@ from config import settings
 from agents.base import BaseAgent
 
 logger = logging.getLogger("agent-hub")
+
+_MOVE_HISTORY_FILE = os.path.join(os.path.dirname(__file__), "..", "move_history.json")
 
 # Serialize all Outlook COM access to prevent apartment-threading hangs.
 # Multiple threads calling COM simultaneously (poll, get_inbox, delete,
@@ -538,6 +542,8 @@ def _move_sync(entry_id: str, folder_path: str) -> bool:
     msg.Move(target)
     # Track so refresh doesn't re-show from stale COM data
     _recently_deleted[entry_id] = time.time()
+    # Record folder usage for MRU sorting
+    _record_folder_usage(folder_path)
     return True
 
 
@@ -562,12 +568,45 @@ async def search_inbox(query: str, top: int = 20) -> list[dict]:
     return await asyncio.to_thread(_search_inbox_sync, query, top)
 
 
+def _record_folder_usage(folder_path: str):
+    """Record that a folder was used for a move operation (MRU tracking)."""
+    try:
+        history = {}
+        if os.path.isfile(_MOVE_HISTORY_FILE):
+            with open(_MOVE_HISTORY_FILE, "r", encoding="utf-8") as f:
+                history = json.load(f)
+        history[folder_path] = time.time()
+        with open(_MOVE_HISTORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(history, f)
+    except Exception:
+        pass
+
+
+def _get_folder_usage() -> dict[str, float]:
+    """Load folder usage timestamps."""
+    try:
+        if os.path.isfile(_MOVE_HISTORY_FILE):
+            with open(_MOVE_HISTORY_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+    except Exception:
+        pass
+    return {}
+
+
 @_com_serialized
 def _get_folders_sync() -> list[dict]:
     ns = _get_outlook()
     root = ns.GetDefaultFolder(6).Parent  # mailbox root
     results = []
     _walk_folders(root, "", results, depth=0, max_depth=3)
+
+    # Filter out Deleted Items and its children
+    results = [r for r in results if not r["path"].startswith("Deleted Items")]
+
+    # Sort by most recently used first, then alphabetical
+    usage = _get_folder_usage()
+    results.sort(key=lambda r: (-usage.get(r["path"], 0), r["path"].lower()))
+
     return results
 
 
