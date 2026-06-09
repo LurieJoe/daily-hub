@@ -156,12 +156,11 @@ def complete_teams_device_flow() -> str | None:
     error = result.get("error_description", result.get("error", "Unknown"))
     logger.warning(f"Teams auth failed with {name}: {error}")
     
-    # If Conditional Access blocked it, try the next candidate
+    # If Conditional Access blocked it, signal to try the next candidate
     error_code = result.get("error_codes", [])
     if 53003 in error_code or "AADSTS53003" in str(error):
-        logger.info(f"Conditional Access blocked {name}, trying next candidate...")
-        _candidate_index += 1
-        return "CA_BLOCKED"  # Signal to try next
+        logger.info(f"Conditional Access blocked {name}, caller should try next candidate...")
+        return "CA_BLOCKED"  # Signal to try next (caller increments index)
     
     return None
 

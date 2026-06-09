@@ -71,7 +71,8 @@ If the server was left running from a previous session, `main.py` automatically 
 - **Live Teams chat** via agency.exe MCP proxy — no Azure App Registration required
 - **15-second polling** — near real-time sync without blocking the UI
 - **Server-side caching** — ListChats results cached for 30s, preventing concurrent calls from hammering agency.exe
-- **Click any chat** to open full message history in a modal
+- **Click any chat** to open message history in a modal (via search-based fetching)
+- **Search-based message fetching** — uses `SearchTeamMessagesQueryParameters` instead of `ListChatMessages` (which suffers backend timeouts). Searches by member name with chatId filtering, falls back to first-name-only search if exact match returns nothing
 - **Attachment indicators** — messages with images, GIFs, or files show 📎 with filename instead of blank
 - **Reply inline** — type a message and press Enter to send (or click Send button)
   - **Immediate feedback** — input clears instantly, button shows "Sending…", double-send prevented
@@ -85,7 +86,7 @@ If the server was left running from a previous session, `main.py` automatically 
 - **Non-disruptive sync** — auto-refresh skips DOM re-render unless chats are added/removed or unread status changes
 - **Auto-recovery** — if agency.exe becomes unresponsive (zombie), automatically kills and restarts it
   - **Port-aware cleanup** — kills ANY agency.exe listening on port 9100, not just tracked processes
-  - **Proactive recycling** — restarts agency.exe after 20 minutes to prevent degradation
+  - **Proactive recycling** — restarts agency.exe after 60 minutes to prevent degradation
 
 ### 🤖 AI Email Triage
 - **Automatic triage suggestions** powered by GitHub Copilot CLI
@@ -331,6 +332,7 @@ Teams chat works through **agency.exe**, a local MCP (Model Context Protocol) se
 **How it works:**
 - `teams_router.py` launches `agency.exe mcp teams --transport http --port 9100` on server startup
 - Communication uses JSON-RPC over HTTP with an MCP initialization handshake
+- Message fetching uses `SearchTeamMessagesQueryParameters` (keyword search + chatId filtering) instead of `ListChatMessages`, which has backend timeout issues
 - agency.exe uses your existing Microsoft auth — no additional login required
 
 **Auto-recovery:**
@@ -338,7 +340,7 @@ Teams chat works through **agency.exe**, a local MCP (Model Context Protocol) se
 - The proxy detects this via 30-second MCP call timeout
 - On timeout: force-kills zombie agency, restarts it, and retries the request automatically
 - **Port-aware cleanup** — uses `netstat` to find and kill ANY agency.exe on port 9100 (handles orphaned/reused processes)
-- **Proactive recycling** — automatically restarts agency.exe after 20 minutes to prevent gradual degradation
+- **Proactive recycling** — automatically restarts agency.exe after 60 minutes to prevent gradual degradation
 - **Server-side caching** — ListChats results cached for 30 seconds, preventing auto-refresh from multiple browser tabs from piling up concurrent MCP calls
 - Health checks use actual TCP socket verification (not just process existence)
 

@@ -15,6 +15,7 @@ import signal
 import time
 from difflib import SequenceMatcher
 from typing import Any
+from urllib.parse import unquote
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -116,7 +117,7 @@ _mcp_id = 0
 _mcp_initialized = False
 _mcp_lock = asyncio.Lock()  # serialize MCP init handshake only
 _agency_started_at: float = 0  # time.time() when agency was last started/reused
-_AGENCY_MAX_AGE = 20 * 60  # restart agency after 20 minutes to prevent zombie state
+_AGENCY_MAX_AGE = 60 * 60  # restart agency after 60 minutes to prevent zombie state
 
 
 async def _mcp_initialize():
@@ -142,12 +143,12 @@ async def _mcp_initialize():
         logger.info("[teams] MCP handshake complete")
 
 
-async def _mcp_call(tool_name: str, arguments: dict[str, Any] | None = None, _retry: bool = True) -> Any:
+async def _mcp_call(tool_name: str, arguments: dict[str, Any] | None = None, _retry: bool = True, timeout: float = 30.0) -> Any:
     """Call a tool on the agency MCP proxy and return the text result."""
-    return await _mcp_call_inner(tool_name, arguments, _retry)
+    return await _mcp_call_inner(tool_name, arguments, _retry, timeout=timeout)
 
 
-async def _mcp_call_inner(tool_name: str, arguments: dict[str, Any] | None = None, _retry: bool = True) -> Any:
+async def _mcp_call_inner(tool_name: str, arguments: dict[str, Any] | None = None, _retry: bool = True, timeout: float = 30.0) -> Any:
     """Inner implementation of MCP call."""
     global _mcp_id, _agency_proc, _mcp_initialized
     # Proactively restart agency if it's been running too long (prevents zombie state)
@@ -171,7 +172,7 @@ async def _mcp_call_inner(tool_name: str, arguments: dict[str, Any] | None = Non
         "params": {"name": tool_name, "arguments": arguments or {}},
     }
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             resp = await client.post(f"http://localhost:{AGENCY_PORT}/", json=payload)
             resp.raise_for_status()
             body = resp.text
@@ -181,7 +182,7 @@ async def _mcp_call_inner(tool_name: str, arguments: dict[str, Any] | None = Non
         _kill_agency()
         if _retry:
             await start_agency_proxy()
-            return await _mcp_call_inner(tool_name, arguments, _retry=False)
+            return await _mcp_call_inner(tool_name, arguments, _retry=False, timeout=timeout)
         raise HTTPException(status_code=504, detail="Teams MCP proxy timed out")
     # Agency wraps in SSE "data: " prefix — may have multiple lines
     lines = body.strip().splitlines()
@@ -322,7 +323,9 @@ class SendMessageRequest(BaseModel):
 @router.get("/status")
 async def teams_status():
     """Check if agency.exe proxy is alive (auth is handled by SSO)."""
-    return {"authenticated": _proxy_alive()}
+    return {
+        "authenticated": _proxy_alive(),
+    }
 
 
 # Cache for ListChats to prevent auto-refresh from hammering agency.exe
@@ -384,15 +387,14 @@ async def chats():
 async def messages(chat_id: str):
     """Get messages from a specific chat (cached for 60s).
 
-    Uses a shorter timeout and does NOT kill agency on timeout — some chats
-    (large meeting threads) legitimately take too long and that shouldn't
-    nuke the agency process for every other caller.
+    Uses SearchTeamMessagesQueryParameters via agency.exe to find messages
+    involving the chat members (agency.exe has no ListChatMessages tool).
     """
     try:
         cached = _messages_cache.get(chat_id)
         if cached and (time.time() - cached["time"]) < cached.get("ttl", _MESSAGES_CACHE_TTL):
             return cached["data"]
-        data = await _mcp_call_messages(chat_id)
+        data = await _search_fetch_messages(chat_id)
         raw_msgs = data.get("messages", []) if isinstance(data, dict) else []
         error = data.get("error") if isinstance(data, dict) else None
         result = {"messages": [_format_message(m) for m in raw_msgs]}
@@ -409,152 +411,239 @@ async def messages(chat_id: str):
         return {"messages": [], "error": str(e)}
 
 
-_MSG_TIMEOUT = 45.0  # Wall-clock timeout for ListChatMessages
+# ── Search-based message fetching (IcM 810952328 — ListChatMessages broken) ──
 
 
-import threading
+async def _search_fetch_messages(chat_id: str) -> dict:
+    """Fetch chat messages using SearchTeamMessagesQueryParameters.
 
-# Track active message-fetch connections so we can force-close on timeout
-_active_msg_connections: dict[int, Any] = {}  # mcp_id → http.client.HTTPConnection
-_active_msg_lock = threading.Lock()
-
-
-def _sync_fetch_messages(payload: dict, call_id: int) -> str:
-    """Blocking HTTP POST to agency — runs in a thread so the event loop
-    can enforce a real wall-clock timeout via asyncio.wait_for.
-
-    Agency uses SSE streaming and keeps connections open.  We stream-read
-    line by line and return as soon as we see a "data: {...}" line with
-    valid JSON (the actual MCP response).
-
-    The connection is registered in _active_msg_connections so the caller
-    can force-close it on timeout, unblocking readline().
+    Since agency.exe's ListChatMessages is broken (IcM 810952328 — backend
+    timeouts), we use KQL search to find recent messages involving the chat
+    members.
     """
-    import http.client
-    import socket as _socket
-    body = json.dumps(payload).encode()
     t0 = time.time()
-    conn = http.client.HTTPConnection("localhost", AGENCY_PORT, timeout=120)
-    with _active_msg_lock:
-        _active_msg_connections[call_id] = conn
-    try:
-        conn.request("POST", "/", body=body, headers={
-            "Content-Type": "application/json",
-            "Connection": "close",
-        })
-        resp = conn.getresponse()
-        while True:
-            line = resp.readline()
-            if not line:
+
+    # ── Step 1: Determine the other person's name from cached chat list ──
+    # We prefer display names for search (KQL keyword search is more reliable
+    # than from: email, and GetChat/ListChatMembers don't return emails).
+    person_name = None
+    chat_type = None
+
+    # Check formatted chat cache first (fast, no API call)
+    if _chats_cache:
+        for c in _chats_cache.get("chats", []):
+            if c.get("id") == chat_id:
+                chat_type = c.get("chat_type", "")
+                topic = c.get("topic", "")
+                last_from = c.get("last_from", "")
+                # For 1:1 chats, topic is the other person's name
+                if topic and topic not in ("1:1 Chat", "Group Chat", "Meeting Chat", "Chat"):
+                    person_name = topic
+                elif last_from and not _is_self(last_from):
+                    person_name = last_from
                 break
-            decoded = line.decode("utf-8", errors="replace").strip()
-            if not decoded:
-                continue
-            check = decoded
-            if check.startswith("data: "):
-                check = check[6:]
-            if check.startswith("{") and '"jsonrpc"' in check:
-                try:
-                    json.loads(check)
-                    logger.info(f"[teams] _sync_fetch: JSON received in {time.time()-t0:.1f}s")
-                    return decoded
-                except json.JSONDecodeError:
-                    pass
-        logger.warning(f"[teams] _sync_fetch: no JSON found in {time.time()-t0:.1f}s")
-        return ""
-    except (_socket.error, OSError, ConnectionError):
-        # Expected when socket is force-closed on timeout
-        logger.info(f"[teams] _sync_fetch: connection closed (timeout cancel) at {time.time()-t0:.1f}s")
-        return ""
-    finally:
-        with _active_msg_lock:
-            _active_msg_connections.pop(call_id, None)
+
+    # If cache miss, try ListChatMembers to get member names directly
+    if person_name is None:
         try:
-            conn.close()
-        except Exception:
-            pass
+            logger.info(f"[teams] Cache miss — calling ListChatMembers for {chat_id[:40]}…")
+            members_data = await _mcp_call("ListChatMembers", {"chatId": chat_id}, timeout=60.0)
+            logger.info(f"[teams] ListChatMembers type={type(members_data).__name__}, "
+                         f"snippet={str(members_data)[:500]}")
+            members_list = []
+            if isinstance(members_data, dict):
+                members_list = (members_data.get("members") or members_data.get("value")
+                                or members_data.get("results") or [])
+            elif isinstance(members_data, list):
+                members_list = members_data
+            for m in members_list:
+                if not isinstance(m, dict):
+                    continue
+                name = m.get("displayName") or m.get("name") or ""
+                if not name:
+                    ea = m.get("emailAddress")
+                    if isinstance(ea, dict):
+                        name = ea.get("name") or ea.get("address") or ""
+                if name and not _is_self(name):
+                    person_name = name
+                    logger.info(f"[teams] Found member: {person_name}")
+                    break
+        except Exception as e:
+            logger.warning(f"[teams] ListChatMembers failed: {e}")
 
+    if not person_name:
+        return {"messages": [], "error": "Could not determine chat members — click a different chat or try search"}
 
-async def _mcp_call_messages(chat_id: str) -> Any:
-    """Fetch chat messages with a hard wall-clock timeout.
+    # ── Step 2: Single keyword search + chatId filtering ──
+    # Strip parenthetical like "(UEM CAT)" — search splits into individual terms
+    # and "CAT" / "UEM" match messages in unrelated chats
+    search_name = re.sub(r"\s*\(.*?\)\s*", " ", person_name).strip()
+    if not search_name:
+        search_name = person_name  # fallback to original if nothing left
 
-    Runs the HTTP call in a thread pool so asyncio.wait_for can truly
-    abandon it after _MSG_TIMEOUT seconds — httpx async timeouts don't
-    work on Windows with SSE chunked responses.
-
-    On timeout, force-closes the background thread's HTTP connection so
-    it exits immediately instead of holding agency hostage for 100+ seconds.
-    """
-    global _mcp_id
-    if not _proxy_alive():
-        await start_agency_proxy()
-    if not _proxy_alive():
-        raise HTTPException(status_code=503, detail="Teams MCP proxy not running")
-    await _mcp_initialize()
-
-    _mcp_id += 1
-    call_id = _mcp_id
-    payload = {
-        "jsonrpc": "2.0",
-        "id": call_id,
-        "method": "tools/call",
-        "params": {"name": "ListChatMessages", "arguments": {"chatId": chat_id}},
-    }
-
-    loop = asyncio.get_event_loop()
-    t0 = time.time()
+    # Use just the person's first name as keyword — broader match, catches both
+    # sides of conversation. chatId filtering removes cross-chat noise.
+    # Using full name in quotes for precision, first name alone as fallback.
+    query = f'"{search_name}"'
     try:
-        body = await asyncio.wait_for(
-            loop.run_in_executor(None, _sync_fetch_messages, payload, call_id),
-            timeout=_MSG_TIMEOUT,
-        )
-    except (asyncio.TimeoutError, Exception) as exc:
-        # Force-close the connection to unblock the thread immediately
-        with _active_msg_lock:
-            conn = _active_msg_connections.pop(call_id, None)
-        if conn:
+        logger.info(f"[teams] Searching: {query} (chatId filter: {chat_id[:40]}…)")
+        result = await _mcp_call("SearchTeamMessagesQueryParameters", {
+            "queryString": query,
+            "size": 25,
+        }, timeout=90.0)
+        elapsed = time.time() - t0
+        logger.info(f"[teams] Search OK in {elapsed:.1f}s")
+    except Exception as e:
+        elapsed = time.time() - t0
+        logger.warning(f"[teams] Search failed ({elapsed:.1f}s): {e}")
+        # Fallback: Try natural language search via M365 Copilot
+        try:
+            logger.info(f"[teams] Falling back to NL search for '{person_name}'")
+            result = await _mcp_call("SearchTeamsMessages", {
+                "message": f"recent messages in my chat with {search_name}",
+            }, timeout=90.0)
+        except Exception as e2:
+            elapsed = time.time() - t0
+            logger.warning(f"[teams] NL search also failed ({elapsed:.1f}s): {e2}")
+            return {"messages": [], "error": f"Search failed — {e2}"}
+
+    messages = _parse_search_results(result, chat_id=chat_id)
+
+    # If exact phrase returned nothing for this chat, retry with just first name
+    # (broader match — "Dan" instead of "Dan Andersen")
+    if not messages:
+        first_name = search_name.split()[0] if " " in search_name else ""
+        if first_name and len(first_name) >= 3:
             try:
-                conn.close()
+                logger.info(f"[teams] No matches — retrying with first name: {first_name!r}")
+                result2 = await _mcp_call("SearchTeamMessagesQueryParameters", {
+                    "queryString": first_name,
+                    "size": 25,
+                }, timeout=90.0)
+                messages = _parse_search_results(result2, chat_id=chat_id)
             except Exception:
                 pass
-        elapsed = time.time() - t0
-        if isinstance(exc, asyncio.TimeoutError):
-            logger.warning(f"[teams] ListChatMessages wall-clock timeout for {chat_id[:30]}… ({elapsed:.1f}s)")
-        else:
-            logger.warning(f"[teams] ListChatMessages error for {chat_id[:30]}… ({elapsed:.1f}s): {exc}")
-        empty = {"messages": [], "error": "Chat took too long to load — try again"}
-        _messages_cache[chat_id] = {"data": empty, "time": time.time()}
-        return empty
+
+    messages.sort(key=lambda m: m.get("createdDateTime", ""), reverse=True)
     elapsed = time.time() - t0
-    logger.info(f"[teams] ListChatMessages OK for {chat_id[:30]}… in {elapsed:.1f}s, {len(body)} bytes")
-    # Agency may return multiple SSE "data: " lines — take last non-empty one
-    lines = body.strip().splitlines()
-    json_line = ""
-    for ln in reversed(lines):
-        stripped = ln.strip()
-        if stripped.startswith("data: "):
-            stripped = stripped[6:]
-        if stripped:
-            json_line = stripped
-            break
-    if not json_line:
-        logger.warning(f"[teams] ListChatMessages empty body for {chat_id[:30]}…")
-        return {"messages": []}
-    result = json.loads(json_line)
-    if "error" in result:
-        raise HTTPException(status_code=502, detail=result["error"].get("message", str(result["error"])))
-    content_parts = result.get("result", {}).get("content", [])
-    is_error = result.get("result", {}).get("isError", False)
-    text = content_parts[0].get("text", "") if content_parts else ""
-    if not text:
-        logger.warning(f"[teams] ListChatMessages no text content for {chat_id[:30]}…, keys={list(result.keys())}, content_parts={len(content_parts)}")
-        return {"messages": []}
-    if is_error or text.startswith("Error:"):
-        # Agency-level error (e.g. Graph API timeout) — return graceful error
-        short = text[:120].replace("Error: Error executing tool: ", "")
-        logger.warning(f"[teams] ListChatMessages error: {short}")
-        return {"messages": [], "error": "Messages temporarily unavailable — tap to retry"}
-    return json.loads(text)
+    logger.info(f"[teams] Total {len(messages)} messages in {elapsed:.1f}s")
+    return {"messages": messages}
+
+def _parse_search_results(result: Any, chat_id: str = None) -> list[dict]:
+    """Parse SearchTeamMessagesQueryParameters output into message objects.
+
+    Response shape from agency.exe:
+    {rawResponse: '{"value":[{"hitsContainers":[{"hits":[
+        {"summary":"...", "resource":{"id":"...", "createdDateTime":"...",
+         "from":{"emailAddress":{"name":"...","address":"..."}},
+         "body":{"content":"..."}, ...}}
+    ]}]}]}'}
+
+    If *chat_id* is given, only messages whose resource.chatId matches are kept.
+    """
+    messages = []
+    if not result:
+        return messages
+
+    # Unwrap rawResponse if present
+    data = result
+    if isinstance(data, dict) and "rawResponse" in data:
+        try:
+            data = json.loads(data["rawResponse"])
+        except (json.JSONDecodeError, TypeError):
+            logger.warning("[teams] Failed to parse rawResponse JSON")
+            return messages
+
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except (json.JSONDecodeError, TypeError):
+            return messages
+
+    if not isinstance(data, dict):
+        return messages
+
+    logged_keys = False
+    skipped = 0
+
+    # Navigate: value[*].hitsContainers[*].hits[*]
+    for val in data.get("value", [data]):
+        if not isinstance(val, dict):
+            continue
+        for hc in val.get("hitsContainers", [val]):
+            if not isinstance(hc, dict):
+                continue
+            for hit in hc.get("hits", []):
+                if not isinstance(hit, dict):
+                    continue
+                resource = hit.get("resource", hit)
+                summary = hit.get("summary", "")
+
+                # Log keys from the first resource for debugging
+                if not logged_keys and isinstance(resource, dict):
+                    logger.info(f"[teams] First result resource keys: {sorted(resource.keys())}")
+                    web_link = resource.get("webLink", "")
+                    res_chat_id = resource.get("chatId", "")
+                    logger.info(f"[teams] chatId={res_chat_id!r}, webLink={web_link[:120]}")
+                    logged_keys = True
+
+                # ── Filter by chatId if provided ──
+                if chat_id and isinstance(resource, dict):
+                    res_chat_id = resource.get("chatId") or ""
+                    if res_chat_id and res_chat_id != chat_id:
+                        skipped += 1
+                        continue
+                    # Also try extracting from webLink if no chatId field
+                    if not res_chat_id:
+                        web_link = resource.get("webLink") or ""
+                        if web_link:
+                            # webLink: https://teams.../l/message/{threadId}/{msgId}?...
+                            # threadId is URL-encoded chat identifier
+                            m_link = re.search(r"/message/([^/]+)/", web_link)
+                            if m_link:
+                                link_thread = unquote(m_link.group(1))
+                                if link_thread != chat_id:
+                                    skipped += 1
+                                    continue
+
+                # Extract sender — may be {emailAddress: {name, address}} or {user: {displayName}}
+                sender_raw = resource.get("from") or resource.get("sender") or ""
+                sender = ""
+                if isinstance(sender_raw, dict):
+                    ea = sender_raw.get("emailAddress") or sender_raw.get("user") or sender_raw
+                    sender = ea.get("name") or ea.get("displayName") or ea.get("address") or ""
+                elif isinstance(sender_raw, str):
+                    sender = sender_raw
+
+                # Extract body — may be {content: "..."} or plain string
+                body_raw = resource.get("body") or ""
+                if isinstance(body_raw, dict):
+                    body = body_raw.get("content") or ""
+                else:
+                    body = str(body_raw) if body_raw else ""
+                # Fall back to hit summary if body is empty
+                if not body and summary:
+                    body = summary
+
+                created = (resource.get("createdDateTime")
+                           or resource.get("lastModifiedDateTime") or "")
+
+                if sender or body:
+                    messages.append({
+                        "id": resource.get("id", ""),
+                        "from": sender,
+                        "body": body,
+                        "createdDateTime": created,
+                        "mentions": [],
+                        "has_mention": False,
+                        "attachments": [],
+                    })
+
+    # Sort by time descending (newest first)
+    messages.sort(key=lambda m: m.get("createdDateTime", ""), reverse=True)
+    if skipped:
+        logger.info(f"[teams] Filtered out {skipped} messages from other chats")
+    return messages
 
 
 @router.post("/chats/{chat_id}/send")
