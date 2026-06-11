@@ -312,6 +312,19 @@
         </div>
     </div>
 
+    <!-- Copilot CLI Session Picker Modal -->
+    <div id="cli-session-modal" class="modal hidden" onclick="if(event.target===this)closeModal('cli-session-modal')">
+        <div class="modal-content" style="max-width:500px;max-height:80vh;display:flex;flex-direction:column">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">⌨️ Copilot CLI</h3>
+                <button onclick="closeModal('cli-session-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <button onclick="launchCopilotCLISession()" class="btn-sm btn-primary w-full mb-3" style="padding:10px;font-size:0.95rem">✨ New Session</button>
+            <div class="text-xs text-gray-400 mb-2">Resume a recent session:</div>
+            <div id="cli-session-list" style="flex:1;overflow-y:auto;min-height:0;max-height:50vh"></div>
+        </div>
+    </div>
+
     <!-- Toast notification -->
     <div id="toast" class="toast hidden"></div>
 

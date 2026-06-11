@@ -680,18 +680,66 @@ async function moveEmail(e) {
 
 // ─── Copilot CLI Launcher ──────────────────────────────────
 async function launchCopilotCLI() {
+    // Show session picker modal
+    const list = document.getElementById('cli-session-list');
+    list.innerHTML = '<div class="text-center text-gray-400 text-sm py-4">Loading sessions…</div>';
+    document.getElementById('cli-session-modal').classList.remove('hidden');
+
     try {
-        const resp = await fetch('/api/skills/copilot-cli', { method: 'POST' });
+        const resp = await fetch('/api/skills/copilot-cli/sessions?limit=15');
+        if (!resp.ok) throw new Error('Failed to load sessions');
+        const { sessions } = await resp.json();
+
+        if (!sessions.length) {
+            list.innerHTML = '<div class="text-center text-gray-400 text-sm py-4">No recent sessions found</div>';
+            return;
+        }
+
+        list.innerHTML = sessions.map(s => {
+            const folder = s.cwd ? s.cwd.split('\\').pop() || s.cwd.split('/').pop() : '';
+            const age = _timeAgo(s.updated);
+            const label = _escHtml(s.label.length > 80 ? s.label.slice(0, 77) + '…' : s.label);
+            return `<button onclick="launchCopilotCLISession('${s.id}')" class="w-full text-left px-3 py-2 rounded-md hover:bg-white/10 transition mb-1" style="border:1px solid rgba(255,255,255,0.06)">
+                <div class="text-sm truncate" style="color:#e0e0e0">${label}</div>
+                <div class="text-xs mt-1" style="color:#888">${folder}${folder ? ' · ' : ''}${age}${s.model ? ' · ' + s.model : ''}</div>
+            </button>`;
+        }).join('');
+    } catch (e) {
+        list.innerHTML = '<div class="text-center text-red-400 text-sm py-4">Failed to load sessions</div>';
+    }
+}
+
+async function launchCopilotCLISession(sessionId) {
+    closeModal('cli-session-modal');
+    try {
+        const body = sessionId ? JSON.stringify({ session_id: sessionId }) : '{}';
+        const resp = await fetch('/api/skills/copilot-cli', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+        });
         if (resp.ok) {
-            const el = document.getElementById('copilot-cli-status');
-            el.style.display = 'inline';
-            setTimeout(() => { el.style.display = 'none'; }, 3000);
+            showToast(sessionId ? 'Resuming Copilot CLI session…' : 'Launching new Copilot CLI…');
         } else {
             showToast('Failed to launch Copilot CLI');
         }
     } catch (e) {
         showToast('Error launching Copilot CLI');
     }
+}
+
+function _timeAgo(ts) {
+    const secs = Math.floor((Date.now() / 1000) - ts);
+    if (secs < 60) return 'just now';
+    if (secs < 3600) return Math.floor(secs / 60) + 'm ago';
+    if (secs < 86400) return Math.floor(secs / 3600) + 'h ago';
+    return Math.floor(secs / 86400) + 'd ago';
+}
+
+function _escHtml(s) {
+    const d = document.createElement('div');
+    d.textContent = s;
+    return d.innerHTML;
 }
 
 // ─── Skills (Copilot CLI Launcher) ────────────────────────

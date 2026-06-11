@@ -1,9 +1,11 @@
 """Skills launcher — opens Copilot CLI in a terminal with a skill invocation."""
 
+import json
 import os
 import subprocess
 import logging
 import re
+from typing import Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -24,6 +26,7 @@ def _find_copilot_exe() -> str:
 
 COPILOT_EXE = _find_copilot_exe()
 SKILLS_DIR = os.path.expanduser(r"~\.copilot\skills")
+SESSION_STATE_DIR = os.path.expanduser(r"~\.copilot\session-state")
 
 SKILL_PROMPTS = {
     "blog-reviewer": "Invoke the blog-reviewer skill.",
@@ -41,6 +44,10 @@ HIDDEN_SKILLS = {
     "insight-report-reviewer-workspace", "intune-blog-monitor-workspace",
     "intune-cxe-request-analyzer-workspace",
 }
+
+
+class CLILaunchRequest(BaseModel):
+    session_id: Optional[str] = None
 
 
 class LaunchRequest(BaseModel):
@@ -82,18 +89,75 @@ async def list_skills():
 
 
 @router.post("/copilot-cli")
-async def launch_copilot_cli():
-    """Launch Copilot CLI in a new terminal window."""
+async def launch_copilot_cli(req: CLILaunchRequest = CLILaunchRequest()):
+    """Launch Copilot CLI in a new terminal window, optionally resuming a session."""
+    session_id = req.session_id
     try:
-        subprocess.Popen(["wt.exe", "new-tab", "--title", "Copilot CLI", COPILOT_EXE], shell=False)
-        logger.info("[skills] Launched Copilot CLI")
+        if session_id:
+            cmd = ["wt.exe", "new-tab", "--title", "Copilot CLI", COPILOT_EXE, f"--resume={session_id}"]
+        else:
+            cmd = ["wt.exe", "new-tab", "--title", "Copilot CLI", COPILOT_EXE]
+        subprocess.Popen(cmd, shell=False)
+        logger.info(f"[skills] Launched Copilot CLI" + (f" (resume {session_id[:8]})" if session_id else ""))
         return {"status": "launched"}
     except FileNotFoundError:
         try:
-            subprocess.Popen(f'start "Copilot CLI" "{COPILOT_EXE}"', shell=True)
+            if session_id:
+                subprocess.Popen(f'start "Copilot CLI" "{COPILOT_EXE}" --resume={session_id}', shell=True)
+            else:
+                subprocess.Popen(f'start "Copilot CLI" "{COPILOT_EXE}"', shell=True)
             return {"status": "launched"}
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to launch: {e}")
+
+
+@router.get("/copilot-cli/sessions")
+async def list_copilot_sessions(limit: int = 20):
+    """List recent Copilot CLI sessions from local session-state."""
+    sessions = []
+    if not os.path.isdir(SESSION_STATE_DIR):
+        return {"sessions": sessions}
+
+    # Collect session dirs sorted by modification time (most recent first)
+    entries = []
+    for name in os.listdir(SESSION_STATE_DIR):
+        d = os.path.join(SESSION_STATE_DIR, name)
+        events_path = os.path.join(d, "events.jsonl")
+        if os.path.isdir(d) and os.path.isfile(events_path):
+            entries.append((name, os.path.getmtime(d), events_path))
+    entries.sort(key=lambda x: x[1], reverse=True)
+
+    for sid, mtime, events_path in entries[:limit]:
+        info = {"id": sid, "summary": None, "cwd": None, "first_message": None, "model": None}
+        try:
+            with open(events_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    ev = json.loads(line)
+                    etype = ev.get("type", "")
+                    data = ev.get("data", {})
+                    if etype == "session.start":
+                        ctx = data.get("context", {})
+                        info["cwd"] = ctx.get("cwd", "")
+                        info["model"] = data.get("selectedModel", "")
+                    elif etype == "session.summary":
+                        info["summary"] = data.get("summary", "")
+                    elif etype == "user.message" and info["first_message"] is None:
+                        msg = data.get("content", "")
+                        if isinstance(msg, list):
+                            msg = next((p.get("text", "") for p in msg if p.get("type") == "text"), "")
+                        info["first_message"] = msg[:120]
+        except Exception:
+            pass
+        label = info["summary"] or info["first_message"] or "(empty session)"
+        sessions.append({
+            "id": sid,
+            "label": label,
+            "cwd": info["cwd"],
+            "model": info["model"],
+            "updated": mtime,
+        })
+    return {"sessions": sessions}
+
 @router.post("/launch")
 async def launch_skill(req: LaunchRequest):
     """Launch Copilot CLI in a new terminal window with the skill invoked."""

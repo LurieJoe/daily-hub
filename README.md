@@ -127,6 +127,7 @@ If the server was left running from a previous session, `main.py` automatically 
 - **Weekend-aware** — shows "Weekend — enjoy your time off!" on Saturdays and Sundays
 
 ### ⚡ Copilot CLI Skills
+- **Session picker** — click **⌨️ Launch Copilot CLI** in the header to see a list of recent sessions you can resume, or start a new one
 - **Dynamic skill discovery** — click **+ Add Agent** to scan your local `~/.copilot/skills/` for installed skills
 - Skills appear as addable tiles — each user sees their own installed skills
 - **Skill tiles** — paste a file path and press Enter to launch, or click 💬 to open the skill directly
@@ -256,7 +257,8 @@ The Azure CLI token is cached and refreshed automatically.
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/skills/list` | Discover installed Copilot CLI skills |
-| POST | `/api/skills/copilot-cli` | Launch Copilot CLI in a terminal |
+| GET | `/api/skills/copilot-cli/sessions` | List recent local Copilot CLI sessions for resume |
+| POST | `/api/skills/copilot-cli` | Launch Copilot CLI (new or resume by `session_id`) |
 | POST | `/api/skills/launch` | Launch a specific skill with context |
 
 ### System
