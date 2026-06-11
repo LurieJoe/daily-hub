@@ -1281,6 +1281,8 @@ function _renderCrmFiltered(filter) {
 // ─── SSE (Server-Sent Events) ─────────────────────────────
 let eventSource = null;
 
+let _pollTimersStarted = false;
+
 function connectSSE() {
     if (eventSource) eventSource.close();
     eventSource = new EventSource('/api/events');
@@ -1306,15 +1308,21 @@ function connectSSE() {
         setTimeout(connectSSE, 5000);
     };
 
-    // Poll agent status every 30s
-    setInterval(refreshAgentStatus, 30000);
+    // Register poll timers only once to prevent stacking on SSE reconnects
+    if (!_pollTimersStarted) {
+        _pollTimersStarted = true;
+
+        // Poll agent status every 30s
+        setInterval(refreshAgentStatus, 30000);
+
+        // Auto-refresh tiles every 60s as a fallback (SSE handles real-time)
+        setInterval(() => { refreshOutlook(); refreshCRM(); }, 60000);
+
+        // Teams sync every 60s (SSE covers real-time updates)
+        setInterval(refreshTeams, 60000);
+    }
+
     refreshAgentStatus();
-
-    // Auto-refresh tiles every 60s as a fallback (SSE handles real-time)
-    setInterval(() => { refreshOutlook(); refreshCRM(); }, 60000);
-
-    // Teams near real-time sync (every 15s, non-disruptive)
-    setInterval(refreshTeams, 15000);
 }
 
 async function refreshAgentStatus() {
