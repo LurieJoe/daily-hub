@@ -21,7 +21,7 @@ logger = logging.getLogger("agent-hub")
 
 # Dedicated thread pool for AI/Copilot CLI calls so they don't starve
 # the default executor used by COM-based data fetches.
-_ai_executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="ai-copilot")
+_ai_executor = ThreadPoolExecutor(max_workers=5, thread_name_prefix="ai-copilot")
 
 def _find_copilot_exe() -> str:
     """Auto-discover copilot.exe from WinGet packages."""
@@ -483,8 +483,17 @@ async def generate_meeting_prep(meeting: dict, related_emails: list[dict]) -> st
     return await loop.run_in_executor(_ai_executor, _generate_meeting_prep_sync, meeting, related_emails)
 
 
+_SKIP_PREP_PATTERNS = [
+    "focus time", "lunch", "block", "no meeting", "personal",
+    "ooo", "out of office", "vacation", "pto",
+]
+
 def _generate_meeting_prep_sync(meeting: dict, related_emails: list[dict]) -> str:
     """Call Copilot CLI to generate meeting prep notes."""
+    subject_lower = meeting.get("subject", "").lower().strip()
+    if any(pat in subject_lower for pat in _SKIP_PREP_PATTERNS):
+        return "No specific preparation required."
+
     email_context = ""
     if related_emails:
         email_context = "\n".join([
