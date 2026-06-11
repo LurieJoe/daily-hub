@@ -110,7 +110,8 @@ If the server was left running from a previous session, `main.py` automatically 
 
 ### 📅 Today — Daily Command Center
 - **On-demand daily digest** — WorkIQ-style summary of your day (click ↻ to load)
-- **Fully parallel AI** — all AI tasks (action detection, meeting preps, priorities) run simultaneously
+- **Parallel AI with smart concurrency** — AI tasks run in parallel (5 workers) with 90-second timeout and graceful fallback on failure
+- **Fast-path for non-meetings** — focus time, lunch blocks, OOO, and similar calendar entries skip AI calls entirely for instant results
 - **Smart email scanning** — Monday: 3 days (covers weekend), Tue-Fri: 1 day, Weekend: friendly message
 - **Calendar conflicts** — highlights overlapping meetings in red warning box with full details
 - **Today's schedule** — current and upcoming meetings with location and time
