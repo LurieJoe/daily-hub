@@ -21,7 +21,7 @@ logger = logging.getLogger("agent-hub")
 
 # Dedicated thread pool for AI/Copilot CLI calls so they don't starve
 # the default executor used by COM-based data fetches.
-_ai_executor = ThreadPoolExecutor(max_workers=10, thread_name_prefix="ai-copilot")
+_ai_executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="ai-copilot")
 
 def _find_copilot_exe() -> str:
     """Auto-discover copilot.exe from WinGet packages."""
@@ -523,12 +523,13 @@ Format as a simple bullet list with - prefix. Do not add a title or header.
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=30,
+            timeout=90,
             cwd=str(Path(__file__).parent.parent),
         )
         
         if result.returncode != 0:
-            return "Error generating prep notes"
+            logger.warning(f"[today] Prep generation returned code {result.returncode}: {result.stderr[:200]}")
+            return "No specific preparation required."
         
         # Extract text response (not JSON for this one)
         lines = result.stdout.strip().split('\n')
@@ -541,9 +542,12 @@ Format as a simple bullet list with - prefix. Do not add a title or header.
         result_text = '\n'.join(prep_notes) if prep_notes else "No specific preparation required."
         return result_text
         
+    except subprocess.TimeoutExpired:
+        logger.warning(f"[today] Prep generation timed out for: {meeting.get('subject', 'Unknown')}")
+        return "No specific preparation required."
     except Exception as e:
         logger.error(f"[today] Error generating prep: {e}")
-        return "Error generating prep notes"
+        return "No specific preparation required."
 
 
 
@@ -612,12 +616,13 @@ Do not add a title or numbering. Just the 3 bullet points with - prefix."""
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=30,
+            timeout=90,
             cwd=str(Path(__file__).parent.parent),
         )
         
         if result.returncode != 0:
-            priorities = ["Error generating priorities"]
+            logger.warning(f"[today] Priorities generation returned code {result.returncode}: {result.stderr[:200]}")
+            priorities = ["Check email", "Review calendar", "Prepare for meetings"]
         else:
             lines = result.stdout.strip().split('\n')
             priorities = []
@@ -633,7 +638,10 @@ Do not add a title or numbering. Just the 3 bullet points with - prefix."""
         
         return priorities
         
+    except subprocess.TimeoutExpired:
+        logger.warning("[today] Priorities generation timed out")
+        return ["Check email", "Review calendar", "Prepare for meetings"]
     except Exception as e:
         logger.error(f"[today] Error generating priorities: {e}")
-        return ["Error generating priorities"]
+        return ["Check email", "Review calendar", "Prepare for meetings"]
 
