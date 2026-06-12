@@ -32,6 +32,7 @@ SKILL_PROMPTS = {
     "blog-reviewer": "Invoke the blog-reviewer skill.",
     "insight-report-reviewer": "Invoke the insight-report-reviewer skill.",
     "intune-cxe-request-analyzer": "Invoke the intune-cxe-request-analyzer skill. Analyze this specific CxE customer request.",
+    "mbr-generator": "Invoke the mbr-generator skill. Generate my Monthly Business Review.",
 }
 
 # Skills that are internal sub-skills or workspaces (hide from Add Agent)

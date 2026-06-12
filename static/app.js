@@ -1823,6 +1823,15 @@ function addSkillTile(skillName, description) {
             description: 'Check for new Intune and Windows IT Pro blog posts.',
             launchLabel: '🚀 Check Blogs',
         },
+        'mbr-generator': {
+            title: 'MBR Generator',
+            description: 'Generate a Monthly Business Review from Outlook, Teams, and session history.',
+            placeholder: 'Enter timeframe (e.g., June 2026, May 15–June 15)',
+            launchLabel: '🚀 Generate MBR',
+            inputAsContext: true,
+            iconStyle: 'background:rgba(16,185,129,0.15);color:#34d399',
+            iconSvg: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>',
+        },
     };
     const ov = skillOverrides[skillName] || {};
     // Fallback: convert kebab-case to Title Case
@@ -1831,6 +1840,12 @@ function addSkillTile(skillName, description) {
     const tileLaunchLabel = ov.launchLabel || '🚀 Launch';
     const tileIconStyle = ov.iconStyle || 'background:rgba(147,51,234,0.15);color:#c084fc';
     const tileIconSvg = ov.iconSvg || '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>';
+    const inputAsContext = ov.inputAsContext || false;
+
+    // Build launch onclick: send input as context (for timeframe-style inputs) or file_path
+    const launchOnclick = inputAsContext
+        ? `launchSkill('${escAttr(skillName)}', '', document.getElementById('skill-path-${escAttr(skillName)}').value)`
+        : `launchSkill('${escAttr(skillName)}', document.getElementById('skill-path-${escAttr(skillName)}').value)`;
 
     const tileHtml = `
         <div class="grid-stack-item-content tile" data-agent="skill-${skillName}">
@@ -1851,7 +1866,7 @@ function addSkillTile(skillName, description) {
                 <p style="color:#888;font-size:0.8rem">${escHtml(ov.description || description || skillName)}</p>
                 <input type="text" id="skill-path-${skillName}" placeholder="${escAttr(tilePlaceholder)}" class="modal-input" style="margin:0">
                 <div style="display:flex;gap:8px">
-                    <button onclick="launchSkill('${escAttr(skillName)}', document.getElementById('skill-path-${escAttr(skillName)}').value)" class="btn-sm btn-primary" style="flex:1">${tileLaunchLabel}</button>
+                    <button onclick="${launchOnclick}" class="btn-sm btn-primary" style="flex:1">${tileLaunchLabel}</button>
                     <button onclick="launchSkill('${escAttr(skillName)}')" class="btn-sm" style="flex:1">💬 Open Skill</button>
                 </div>
             </div>
