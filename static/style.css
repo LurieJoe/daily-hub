@@ -1,5 +1,139 @@
 /* Agent Hub — Tile Dashboard Styles */
 
+/* ─── Theme Variables ──────────────────────────────── */
+:root {
+    --bg-body: #1b1b1b;
+    --tile-bg: #2d2d2d;
+    --tile-border: rgba(255,255,255,0.08);
+    --tile-border-hover: rgba(255,255,255,0.15);
+    --tile-shadow: rgba(0,0,0,0.3);
+    --tile-header-bg: rgba(255,255,255,0.03);
+    --separator: rgba(255,255,255,0.06);
+    --text-primary: #e0e0e0;
+    --text-secondary: #ccc;
+    --text-muted: #888;
+    --text-faint: #666;
+    --btn-bg: rgba(255,255,255,0.1);
+    --btn-hover: rgba(255,255,255,0.2);
+    --btn-text: white;
+    --overlay-btn-bg: rgba(255,255,255,0.08);
+    --item-border: rgba(255,255,255,0.04);
+    --item-hover: rgba(255,255,255,0.04);
+    --dropdown-bg: #1e1e2e;
+    --dropdown-border: rgba(255,255,255,0.15);
+    --dropdown-shadow: rgba(0,0,0,0.4);
+    --dropdown-text: #ccc;
+    --dropdown-hover: rgba(255,255,255,0.06);
+    --modal-shadow: rgba(0,0,0,0.5);
+    --scrollbar: rgba(255,255,255,0.12);
+    --scrollbar-hover: rgba(255,255,255,0.2);
+    --resize-handle: rgba(255,255,255,0.2);
+    --accent: #0078d4;
+    --accent-hover: #1a86d9;
+    --accent-glow: #60a5fa;
+    --accent-bg: rgba(0,120,212,0.2);
+    --header-from: #0078d4;
+    --header-to: #005a9e;
+    --ws-text: rgba(255,255,255,0.7);
+    --ws-active-bg: rgba(255,255,255,0.25);
+    --toast-shadow: rgba(0,0,0,0.4);
+    --close-hover-bg: rgba(239,68,68,0.3);
+    --close-hover-color: #f87171;
+    --minimize-hover-bg: rgba(96,165,250,0.3);
+    --minimize-hover-color: #60a5fa;
+    --ws-btn-hover-bg: rgba(167,139,250,0.3);
+    --ws-btn-hover-color: #a78bfa;
+}
+
+/* ─── Light Theme ──────────────────────────────────── */
+.theme-light {
+    --bg-body: #f0f2f5;
+    --tile-bg: #ffffff;
+    --tile-border: rgba(0,0,0,0.1);
+    --tile-border-hover: rgba(0,0,0,0.2);
+    --tile-shadow: rgba(0,0,0,0.1);
+    --tile-header-bg: rgba(0,0,0,0.02);
+    --separator: rgba(0,0,0,0.06);
+    --text-primary: #1a1a1a;
+    --text-secondary: #333;
+    --text-muted: #666;
+    --text-faint: #999;
+    --btn-bg: rgba(0,0,0,0.06);
+    --btn-hover: rgba(0,0,0,0.1);
+    --btn-text: #333;
+    --overlay-btn-bg: rgba(0,0,0,0.06);
+    --item-border: rgba(0,0,0,0.06);
+    --item-hover: rgba(0,0,0,0.03);
+    --dropdown-bg: #fff;
+    --dropdown-border: #ddd;
+    --dropdown-shadow: rgba(0,0,0,0.1);
+    --dropdown-text: #333;
+    --dropdown-hover: rgba(0,0,0,0.04);
+    --modal-shadow: rgba(0,0,0,0.15);
+    --scrollbar: rgba(0,0,0,0.15);
+    --scrollbar-hover: rgba(0,0,0,0.25);
+    --resize-handle: rgba(0,0,0,0.2);
+    --accent-glow: #0078d4;
+    --accent-bg: rgba(0,120,212,0.15);
+    --toast-shadow: rgba(0,0,0,0.15);
+    --close-hover-bg: rgba(239,68,68,0.15);
+    --close-hover-color: #ef4444;
+    --minimize-hover-bg: rgba(96,165,250,0.15);
+    --minimize-hover-color: #2563eb;
+    --ws-btn-hover-bg: rgba(167,139,250,0.15);
+    --ws-btn-hover-color: #7c3aed;
+}
+
+/* ─── Purple Theme ─────────────────────────────────── */
+.theme-purple {
+    --bg-body: #1a1525;
+    --tile-bg: #251e35;
+    --dropdown-bg: #1e1630;
+    --accent: #7c3aed;
+    --accent-hover: #8b5cf6;
+    --accent-glow: #a78bfa;
+    --accent-bg: rgba(124,58,237,0.2);
+    --header-from: #7c3aed;
+    --header-to: #5b21b6;
+}
+
+/* ─── Green Theme ──────────────────────────────────── */
+.theme-green {
+    --bg-body: #0f1a14;
+    --tile-bg: #182720;
+    --dropdown-bg: #142118;
+    --accent: #059669;
+    --accent-hover: #10b981;
+    --accent-glow: #34d399;
+    --accent-bg: rgba(5,150,105,0.2);
+    --header-from: #059669;
+    --header-to: #047857;
+}
+
+/* ─── Orange Theme ─────────────────────────────────── */
+.theme-orange {
+    --bg-body: #1a1410;
+    --tile-bg: #2a2018;
+    --dropdown-bg: #231c14;
+    --accent: #d97706;
+    --accent-hover: #f59e0b;
+    --accent-glow: #fbbf24;
+    --accent-bg: rgba(217,119,6,0.2);
+    --header-from: #d97706;
+    --header-to: #b45309;
+}
+
+/* ─── Body & Header Overrides ──────────────────────── */
+body {
+    background-color: var(--bg-body) !important;
+    color: var(--text-primary) !important;
+    transition: background-color 0.25s, color 0.25s;
+}
+header {
+    background: linear-gradient(to right, var(--header-from), var(--header-to)) !important;
+    transition: background 0.25s;
+}
+
 /* ─── GridStack Overrides ─────────────────────────── */
 .grid-stack {
     background: transparent;
@@ -11,8 +145,8 @@
 .gs-item-resizing .tile,
 .gs-item-dragging .tile {
     opacity: 0.85;
-    box-shadow: 0 8px 32px rgba(0,120,212,0.3) !important;
-    border-color: rgba(0,120,212,0.5) !important;
+    box-shadow: 0 8px 32px color-mix(in srgb, var(--accent) 30%, transparent) !important;
+    border-color: color-mix(in srgb, var(--accent) 50%, transparent) !important;
 }
 /* Resize handle */
 .grid-stack-item > .ui-resizable-se {
@@ -29,27 +163,27 @@
     right: 2px;
     width: 8px;
     height: 8px;
-    border-right: 2px solid rgba(255,255,255,0.2);
-    border-bottom: 2px solid rgba(255,255,255,0.2);
+    border-right: 2px solid var(--resize-handle);
+    border-bottom: 2px solid var(--resize-handle);
 }
 .grid-stack-item:hover > .ui-resizable-se::after {
-    border-color: rgba(0,120,212,0.6);
+    border-color: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
 /* ─── Tile Base ────────────────────────────────────── */
 .tile {
-    background: #2d2d2d;
-    border: 1px solid rgba(255,255,255,0.08);
+    background: var(--tile-bg);
+    border: 1px solid var(--tile-border);
     border-radius: 12px;
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    transition: border-color 0.2s, box-shadow 0.2s;
+    transition: border-color 0.2s, box-shadow 0.2s, background 0.25s;
     height: 100%;
 }
 .tile:hover {
-    border-color: rgba(255,255,255,0.15);
-    box-shadow: 0 4px 24px rgba(0,0,0,0.3);
+    border-color: var(--tile-border-hover);
+    box-shadow: 0 4px 24px var(--tile-shadow);
 }
 
 /* ─── Tile Header ──────────────────────────────────── */
@@ -58,8 +192,8 @@
     align-items: center;
     justify-content: space-between;
     padding: 12px 16px;
-    border-bottom: 1px solid rgba(255,255,255,0.06);
-    background: rgba(255,255,255,0.03);
+    border-bottom: 1px solid var(--separator);
+    background: var(--tile-header-bg);
     flex-shrink: 0;
     position: relative;
 }
@@ -71,8 +205,8 @@
     height: 20px;
     border-radius: 50%;
     border: none;
-    background: rgba(255,255,255,0.08);
-    color: #888;
+    background: var(--overlay-btn-bg);
+    color: var(--text-muted);
     font-size: 12px;
     line-height: 1;
     cursor: pointer;
@@ -83,11 +217,9 @@
     justify-content: center;
 }
 .tile:hover .tile-close { opacity: 1; }
-.tile-close:hover { background: rgba(239,68,68,0.3); color: #f87171; }
-body.light .tile-close { background: rgba(0,0,0,0.06); color: #999; }
-body.light .tile-close:hover { background: rgba(239,68,68,0.15); color: #ef4444; }
+.tile-close:hover { background: var(--close-hover-bg); color: var(--close-hover-color); }
 
-/* Minimize button — same hover pattern as close */
+/* Minimize button */
 .tile-minimize {
     position: absolute;
     top: 6px;
@@ -96,8 +228,8 @@ body.light .tile-close:hover { background: rgba(239,68,68,0.15); color: #ef4444;
     height: 20px;
     border-radius: 50%;
     border: none;
-    background: rgba(255,255,255,0.08);
-    color: #888;
+    background: var(--overlay-btn-bg);
+    color: var(--text-muted);
     font-size: 12px;
     line-height: 1;
     cursor: pointer;
@@ -108,11 +240,9 @@ body.light .tile-close:hover { background: rgba(239,68,68,0.15); color: #ef4444;
     justify-content: center;
 }
 .tile:hover .tile-minimize { opacity: 1; }
-.tile-minimize:hover { background: rgba(96,165,250,0.3); color: #60a5fa; }
-body.light .tile-minimize { background: rgba(0,0,0,0.06); color: #999; }
-body.light .tile-minimize:hover { background: rgba(96,165,250,0.15); color: #2563eb; }
+.tile-minimize:hover { background: var(--minimize-hover-bg); color: var(--minimize-hover-color); }
 
-/* Workspace assign button — left of minimize */
+/* Workspace assign button */
 .tile-ws-btn {
     position: absolute;
     top: 6px;
@@ -121,8 +251,8 @@ body.light .tile-minimize:hover { background: rgba(96,165,250,0.15); color: #256
     height: 20px;
     border-radius: 50%;
     border: none;
-    background: rgba(255,255,255,0.08);
-    color: #888;
+    background: var(--overlay-btn-bg);
+    color: var(--text-muted);
     font-size: 10px;
     line-height: 1;
     cursor: pointer;
@@ -133,27 +263,20 @@ body.light .tile-minimize:hover { background: rgba(96,165,250,0.15); color: #256
     justify-content: center;
 }
 .tile:hover .tile-ws-btn { opacity: 1; }
-.tile-ws-btn:hover { background: rgba(167,139,250,0.3); color: #a78bfa; }
-body.light .tile-ws-btn { background: rgba(0,0,0,0.06); color: #999; }
-body.light .tile-ws-btn:hover { background: rgba(167,139,250,0.15); color: #7c3aed; }
+.tile-ws-btn:hover { background: var(--ws-btn-hover-bg); color: var(--ws-btn-hover-color); }
 
 /* Workspace dropdown */
 .ws-dropdown {
     position: absolute;
     top: 30px;
     right: 40px;
-    background: #1e1e2e;
-    border: 1px solid rgba(255,255,255,0.15);
+    background: var(--dropdown-bg);
+    border: 1px solid var(--dropdown-border);
     border-radius: 8px;
     padding: 8px 0;
     z-index: 1000;
     min-width: 160px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.4);
-}
-body.light .ws-dropdown {
-    background: #fff;
-    border-color: #ddd;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    box-shadow: 0 4px 12px var(--dropdown-shadow);
 }
 .ws-dropdown label {
     display: flex;
@@ -162,14 +285,12 @@ body.light .ws-dropdown {
     padding: 6px 14px;
     cursor: pointer;
     font-size: 0.8rem;
-    color: #ccc;
+    color: var(--dropdown-text);
     transition: background 0.1s;
 }
-body.light .ws-dropdown label { color: #333; }
-.ws-dropdown label:hover { background: rgba(255,255,255,0.06); }
-body.light .ws-dropdown label:hover { background: rgba(0,0,0,0.04); }
+.ws-dropdown label:hover { background: var(--dropdown-hover); }
 .ws-dropdown input[type="checkbox"] {
-    accent-color: #60a5fa;
+    accent-color: var(--accent-glow);
     width: 14px;
     height: 14px;
 }
@@ -191,7 +312,7 @@ body.light .ws-dropdown label:hover { background: rgba(0,0,0,0.04); }
 .tile-title h2 {
     font-size: 0.9rem;
     font-weight: 600;
-    color: #e0e0e0;
+    color: var(--text-primary);
 }
 
 .tile-icon {
@@ -215,7 +336,7 @@ body.light .ws-dropdown label:hover { background: rgba(0,0,0,0.04); }
     align-items: center;
     gap: 4px;
     font-size: 0.65rem;
-    color: #888;
+    color: var(--text-muted);
     margin-left: 4px;
 }
 
@@ -227,7 +348,7 @@ body.light .ws-dropdown label:hover { background: rgba(0,0,0,0.04); }
 }
 
 .tile-placeholder {
-    color: #666;
+    color: var(--text-faint);
     font-size: 0.85rem;
     padding: 24px 16px;
     text-align: center;
@@ -235,14 +356,14 @@ body.light .ws-dropdown label:hover { background: rgba(0,0,0,0.04); }
 
 /* ─── Empty / Add Tile ─────────────────────────────── */
 .tile-empty {
-    border: 2px dashed rgba(255,255,255,0.08);
+    border: 2px dashed var(--tile-border);
     background: transparent;
     cursor: pointer;
     min-height: 200px;
 }
 .tile-empty:hover {
-    border-color: rgba(0,120,212,0.4);
-    background: rgba(0,120,212,0.05);
+    border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+    background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 .tile-empty-inner {
     display: flex;
@@ -271,22 +392,22 @@ body.light .ws-dropdown label:hover { background: rgba(0,0,0,0.04); }
     border-radius: 6px;
     font-size: 0.75rem;
     font-weight: 500;
-    color: white;
-    background: rgba(255,255,255,0.1);
+    color: var(--btn-text);
+    background: var(--btn-bg);
     border: none;
     cursor: pointer;
     transition: background 0.15s;
 }
-.btn-sm:hover { background: rgba(255,255,255,0.2); }
+.btn-sm:hover { background: var(--btn-hover); }
 
-.btn-primary { background: #0078d4; }
-.btn-primary:hover { background: #1a86d9; }
+.btn-primary { background: var(--accent); color: white; }
+.btn-primary:hover { background: var(--accent-hover); }
 
 /* Workspace switcher buttons */
 .ws-btn {
     background: none;
     border: none;
-    color: rgba(255,255,255,0.7);
+    color: var(--ws-text);
     padding: 4px 12px;
     border-radius: 4px;
     font-size: 0.75rem;
@@ -296,7 +417,7 @@ body.light .ws-dropdown label:hover { background: rgba(0,0,0,0.04); }
 }
 .ws-btn:hover { background: rgba(255,255,255,0.15); color: #fff; }
 .ws-btn.ws-active {
-    background: rgba(255,255,255,0.25);
+    background: var(--ws-active-bg);
     color: #fff;
     font-weight: 600;
 }
@@ -311,46 +432,46 @@ body.light .ws-dropdown label:hover { background: rgba(0,0,0,0.04); }
 /* ─── Mail Items ───────────────────────────────────── */
 .mail-item, .chat-item, .crm-item {
     padding: 10px 16px;
-    border-bottom: 1px solid rgba(255,255,255,0.04);
+    border-bottom: 1px solid var(--item-border);
     cursor: pointer;
     transition: background 0.15s;
 }
 .mail-item:hover, .chat-item:hover, .crm-item:hover {
-    background: rgba(255,255,255,0.04);
+    background: var(--item-hover);
 }
 
 .mail-item.unread {
-    border-left: 3px solid #60a5fa;
+    border-left: 3px solid var(--accent-glow);
 }
 
-.mail-item .mail-from   { font-size: 0.85rem; font-weight: 600; color: white; }
-.mail-item .mail-subject { font-size: 0.8rem; color: #ccc; }
-.mail-item .mail-preview { font-size: 0.75rem; color: #888; margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.mail-item .mail-time   { font-size: 0.7rem; color: #888; }
+.mail-item .mail-from   { font-size: 0.85rem; font-weight: 600; color: var(--text-primary); }
+.mail-item .mail-subject { font-size: 0.8rem; color: var(--text-secondary); }
+.mail-item .mail-preview { font-size: 0.75rem; color: var(--text-muted); margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mail-item .mail-time   { font-size: 0.7rem; color: var(--text-muted); }
 
-.chat-item .chat-topic   { font-size: 0.85rem; font-weight: 600; color: white; }
-.chat-item .chat-preview { font-size: 0.75rem; color: #aaa; margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.chat-item .chat-topic   { font-size: 0.85rem; font-weight: 600; color: var(--text-primary); }
+.chat-item .chat-preview { font-size: 0.75rem; color: var(--text-secondary); margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .chat-item .mention-tag  { display: inline-block; background: rgba(147,51,234,0.25); color: #c084fc; font-size: 0.65rem; padding: 1px 6px; border-radius: 4px; }
 
-.crm-item .crm-title  { font-size: 0.85rem; font-weight: 600; color: white; }
-.crm-item .crm-ticket  { font-size: 0.7rem; color: #888; }
+.crm-item .crm-title  { font-size: 0.85rem; font-weight: 600; color: var(--text-primary); }
+.crm-item .crm-ticket  { font-size: 0.7rem; color: var(--text-muted); }
 .crm-item .crm-status  { display: inline-block; font-size: 0.7rem; padding: 2px 8px; border-radius: 9999px; }
-.crm-item .crm-customer { font-size: 0.75rem; color: #60a5fa; }
+.crm-item .crm-customer { font-size: 0.75rem; color: var(--accent-glow); }
 
 /* CRM filter chips */
 .crm-filter-chip {
     font-size: 0.7rem;
     padding: 2px 8px;
     border-radius: 9999px;
-    border: 1px solid rgba(255,255,255,0.15);
+    border: 1px solid var(--tile-border-hover);
     background: transparent;
-    color: #888;
+    color: var(--text-muted);
     cursor: pointer;
     transition: all 0.15s;
     white-space: nowrap;
 }
-.crm-filter-chip:hover { border-color: rgba(0,120,212,0.5); color: #ccc; }
-.crm-filter-chip.active { background: rgba(0,120,212,0.2); border-color: #0078d4; color: #60a5fa; }
+.crm-filter-chip:hover { border-color: color-mix(in srgb, var(--accent) 50%, transparent); color: var(--text-secondary); }
+.crm-filter-chip.active { background: var(--accent-bg); border-color: var(--accent); color: var(--accent-glow); }
 
 .priority-high   { background: rgba(239,68,68,0.15); color: #f87171; }
 .priority-normal { background: rgba(234,179,8,0.15); color: #facc15; }
@@ -368,39 +489,39 @@ body.light .ws-dropdown label:hover { background: rgba(0,0,0,0.04); }
 }
 
 .modal-content {
-    background: #2d2d2d;
+    background: var(--tile-bg);
     border-radius: 12px;
     padding: 24px;
     width: 100%;
     max-width: 480px;
-    border: 1px solid rgba(255,255,255,0.1);
-    box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    border: 1px solid var(--tile-border);
+    box-shadow: 0 8px 32px var(--modal-shadow);
 }
 
 .modal-input {
     width: 100%;
-    background: #1b1b1b;
-    border: 1px solid rgba(255,255,255,0.1);
+    background: var(--bg-body);
+    border: 1px solid var(--tile-border);
     border-radius: 6px;
     padding: 8px 12px;
     font-size: 0.85rem;
-    color: white;
+    color: var(--text-primary);
     margin-bottom: 10px;
     outline: none;
 }
-.modal-input:focus { border-color: #0078d4; }
+.modal-input:focus { border-color: var(--accent); }
 
 /* ─── Toast ────────────────────────────────────────── */
 .toast {
     position: fixed;
     bottom: 20px;
     right: 20px;
-    background: #0078d4;
+    background: var(--accent);
     color: white;
     padding: 10px 18px;
     border-radius: 8px;
     font-size: 0.85rem;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+    box-shadow: 0 4px 12px var(--toast-shadow);
     z-index: 99;
     transition: opacity 0.3s;
 }
@@ -408,74 +529,50 @@ body.light .ws-dropdown label:hover { background: rgba(0,0,0,0.04); }
 /* ─── Scrollbar ────────────────────────────────────── */
 .tile-content::-webkit-scrollbar { width: 5px; }
 .tile-content::-webkit-scrollbar-track { background: transparent; }
-.tile-content::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 3px; }
-.tile-content::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.2); }
+.tile-content::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 3px; }
+.tile-content::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-hover); }
 
-/* ─── Light Theme ──────────────────────────────────── */
-body.light {
-    background: #f0f2f5;
-    color: #1a1a1a;
+/* ─── Theme Picker ─────────────────────────────────── */
+.theme-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    background: var(--dropdown-bg);
+    border: 1px solid var(--dropdown-border);
+    border-radius: 10px;
+    padding: 6px 0;
+    min-width: 180px;
+    box-shadow: 0 8px 24px var(--dropdown-shadow);
+    z-index: 1100;
 }
-
-body.light .tile {
-    background: #ffffff;
-    border-color: rgba(0,0,0,0.1);
+.theme-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    cursor: pointer;
+    font-size: 0.8rem;
+    color: var(--dropdown-text);
+    border: none;
+    background: none;
+    width: 100%;
+    text-align: left;
+    transition: background 0.1s;
 }
-body.light .tile:hover {
-    border-color: rgba(0,0,0,0.2);
-    box-shadow: 0 4px 24px rgba(0,0,0,0.1);
+.theme-menu-item:hover { background: var(--dropdown-hover); }
+.theme-menu-item .theme-swatch {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    flex-shrink: 0;
 }
-
-body.light .tile-header {
-    border-bottom-color: rgba(0,0,0,0.06);
-    background: rgba(0,0,0,0.02);
+.theme-menu-item.active .theme-swatch {
+    border-color: var(--text-primary);
+    box-shadow: 0 0 0 2px var(--accent);
 }
-body.light .tile-title h2 { color: #1a1a1a; }
-
-body.light .tile-placeholder { color: #999; }
-
-body.light .mail-item, body.light .chat-item, body.light .crm-item {
-    border-bottom-color: rgba(0,0,0,0.06);
-}
-body.light .mail-item:hover, body.light .chat-item:hover, body.light .crm-item:hover {
-    background: rgba(0,0,0,0.03);
-}
-body.light .mail-item .mail-from { color: #1a1a1a; }
-body.light .mail-item .mail-subject { color: #333; }
-body.light .mail-item .mail-preview { color: #666; }
-body.light .mail-item .mail-time { color: #888; }
-body.light .mail-item.unread { border-left-color: #0078d4; }
-
-body.light .crm-item .crm-title { color: #1a1a1a; }
-body.light .crm-item .crm-ticket { color: #888; }
-body.light .crm-item .crm-customer { color: #0078d4; }
-
-body.light .btn-sm { color: #333; background: rgba(0,0,0,0.06); }
-body.light .btn-sm:hover { background: rgba(0,0,0,0.1); }
-body.light .btn-primary { color: white; background: #0078d4; }
-body.light .btn-primary:hover { background: #1a86d9; }
-
-body.light .modal-content {
-    background: #ffffff;
-    border-color: rgba(0,0,0,0.15);
-    box-shadow: 0 8px 32px rgba(0,0,0,0.15);
-}
-body.light .modal-input {
-    background: #f5f5f5;
-    border-color: rgba(0,0,0,0.15);
-    color: #1a1a1a;
-}
-
-body.light .toast {
-    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-}
-
-body.light .tile-content::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.15); }
-body.light .tile-content::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.25); }
-
-body.light .grid-stack-item > .ui-resizable-se::after {
-    border-color: rgba(0,0,0,0.2);
-}
-body.light .grid-stack-item:hover > .ui-resizable-se::after {
-    border-color: rgba(0,120,212,0.5);
+.theme-menu-sep {
+    height: 1px;
+    background: var(--separator);
+    margin: 4px 0;
 }

@@ -8,7 +8,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-extra.min.css">
-    <link rel="stylesheet" href="/static/style.css?v=20260527j">
+    <link rel="stylesheet" href="/static/style.css?v=20260615a">
     <script>
         tailwind.config = {
             theme: {
@@ -24,9 +24,9 @@
         }
     </script>
 </head>
-<body class="bg-msdark text-mstext min-h-screen">
+<body class="min-h-screen">
     <!-- Header -->
-    <header class="bg-gradient-to-r from-[#0078d4] to-[#005a9e] px-6 py-3 flex items-center justify-between shadow-lg">
+    <header class="px-6 py-3 flex items-center justify-between shadow-lg">
         <div class="flex items-center gap-3">
             <svg class="w-7 h-7" fill="none" stroke="white" viewBox="0 0 24 24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="1" y="1" width="9.5" height="9.5" rx="2"/>
@@ -43,7 +43,10 @@
             </div>
         </div>
         <div class="flex items-center gap-4">
-            <button onclick="toggleTheme()" id="theme-toggle" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition" title="Toggle light/dark mode">🌙 Dark</button>
+            <div style="position:relative">
+                <button onclick="toggleThemeMenu()" id="theme-toggle" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition" title="Change theme">🎨 Theme</button>
+                <div id="theme-menu" class="theme-menu hidden"></div>
+            </div>
             <button onclick="resetLayout()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition" title="Reset tile layout">⟲ Reset Layout</button>
             <span id="auth-status" class="text-sm opacity-80">Checking...</span>
             <button id="auth-btn" onclick="handleAuth()" class="bg-white/20 hover:bg-white/30 text-white px-4 py-1.5 rounded-md text-sm transition">

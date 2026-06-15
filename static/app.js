@@ -2048,20 +2048,67 @@ function restoreMinimizedState() {
     });
 }
 
-// ─── Theme Toggle ─────────────────────────────────────────
-function toggleTheme() {
-    const isLight = document.body.classList.toggle('light');
-    localStorage.setItem('agent-hub-theme', isLight ? 'light' : 'dark');
-    const btn = document.getElementById('theme-toggle');
-    btn.textContent = isLight ? '☀️ Light' : '🌙 Dark';
+// ─── Theme System ─────────────────────────────────────────
+const THEMES = [
+    { id: 'dark',   label: '🌙 Dark',    swatch: '#2d2d2d' },
+    { id: 'light',  label: '☀️ Light',   swatch: '#f0f2f5' },
+    { id: 'purple', label: '💜 Purple',  swatch: '#7c3aed' },
+    { id: 'green',  label: '💚 Green',   swatch: '#059669' },
+    { id: 'orange', label: '🧡 Orange',  swatch: '#d97706' },
+];
+
+function setTheme(name) {
+    document.body.classList.remove('theme-light', 'theme-purple', 'theme-green', 'theme-orange');
+    let resolved = name;
+    if (name === 'auto') {
+        resolved = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    if (resolved !== 'dark') document.body.classList.add(`theme-${resolved}`);
+    localStorage.setItem('agent-hub-theme', name);
+    renderThemeMenu(name);
+}
+
+function renderThemeMenu(active) {
+    const menu = document.getElementById('theme-menu');
+    if (!menu) return;
+    const items = THEMES.map(t =>
+        `<button class="theme-menu-item${active === t.id ? ' active' : ''}" onclick="setTheme('${t.id}');event.stopPropagation()">
+            <span class="theme-swatch" style="background:${t.swatch}"></span>${t.label}
+        </button>`
+    ).join('');
+    const autoActive = active === 'auto' ? ' active' : '';
+    menu.innerHTML = items +
+        `<div class="theme-menu-sep"></div>
+         <button class="theme-menu-item${autoActive}" onclick="setTheme('auto');event.stopPropagation()">
+            <span class="theme-swatch" style="background:linear-gradient(135deg,#2d2d2d 50%,#f0f2f5 50%)"></span>🖥️ System
+         </button>`;
+}
+
+function toggleThemeMenu() {
+    const menu = document.getElementById('theme-menu');
+    menu.classList.toggle('hidden');
+    if (!menu.classList.contains('hidden')) {
+        const active = localStorage.getItem('agent-hub-theme') || 'dark';
+        renderThemeMenu(active);
+        // Close on outside click
+        setTimeout(() => document.addEventListener('click', _closeThemeMenu, { once: true }), 0);
+    }
+}
+function _closeThemeMenu(e) {
+    const menu = document.getElementById('theme-menu');
+    if (menu && !menu.contains(e.target)) menu.classList.add('hidden');
+    else if (menu && !menu.classList.contains('hidden')) {
+        setTimeout(() => document.addEventListener('click', _closeThemeMenu, { once: true }), 0);
+    }
 }
 
 function initTheme() {
-    const saved = localStorage.getItem('agent-hub-theme');
-    if (saved === 'light') {
-        document.body.classList.add('light');
-        document.getElementById('theme-toggle').textContent = '☀️ Light';
-    }
+    const saved = localStorage.getItem('agent-hub-theme') || 'dark';
+    // Migrate legacy 'light' value (old body.light class) — works as-is since 'light' is still a valid theme id
+    setTheme(saved);
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+        if (localStorage.getItem('agent-hub-theme') === 'auto') setTheme('auto');
+    });
 }
 
 // ─── Init ─────────────────────────────────────────────────
