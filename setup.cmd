@@ -4,7 +4,7 @@ cd /d "%~dp0"
 
 echo.
 echo  ============================================
-echo   Agent Hub Setup
+echo   Daily Hub Setup
 echo  ============================================
 echo.
 
@@ -26,7 +26,7 @@ echo [2/5] Checking Outlook...
 tasklist /fi "imagename eq OUTLOOK.EXE" 2>nul | findstr /i "OUTLOOK.EXE" >nul
 if errorlevel 1 (
     echo  WARNING: Outlook is not running. The Outlook tile requires desktop Outlook.
-    echo           Start Outlook and re-run setup, or start it before launching Agent Hub.
+    echo           Start Outlook and re-run setup, or start it before launching Daily Hub.
 ) else (
     echo  OK: Outlook is running
 )
@@ -77,7 +77,7 @@ if "%ERRORS%"=="1" (
     exit /b 1
 )
 
-echo  To start Agent Hub:
+echo  To start Daily Hub:
 echo    - Double-click start-agent-hub.vbs  (runs hidden with auto-restart)
 echo    - Or run: python main.py            (runs in this terminal)
 echo.
@@ -85,7 +85,7 @@ echo  Then open http://localhost:5050 in your browser.
 echo.
 
 :: ── Optional: Add to Windows Startup ─────────────────────
-set /p STARTUP="Add Agent Hub to Windows Startup so it runs on login? (Y/N): "
+set /p STARTUP="Add Daily Hub to Windows Startup so it runs on login? (Y/N): "
 if /i "%STARTUP%"=="Y" (
     set "STARTUP_DIR=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
     set "VBS_PATH=%~dp0start-agent-hub.vbs"
@@ -93,17 +93,17 @@ if /i "%STARTUP%"=="Y" (
     :: Create a shortcut in the Startup folder via temp VBS
     > "%TEMP%\create-shortcut.vbs" (
         echo Set oWS = WScript.CreateObject^("WScript.Shell"^)
-        echo sLinkFile = "!STARTUP_DIR!\Agent Hub.lnk"
+        echo sLinkFile = "!STARTUP_DIR!\Daily Hub.lnk"
         echo Set oLink = oWS.CreateShortcut^(sLinkFile^)
         echo oLink.TargetPath = "wscript.exe"
         echo oLink.Arguments = """!VBS_PATH!"""
         echo oLink.WorkingDirectory = "%~dp0"
-        echo oLink.Description = "Agent Hub - Personal Dashboard"
+        echo oLink.Description = "Daily Hub - Personal Dashboard"
         echo oLink.Save
     )
     cscript //nologo "%TEMP%\create-shortcut.vbs"
     del "%TEMP%\create-shortcut.vbs"
-    echo  Added to Startup! Agent Hub will start automatically on login.
+    echo  Added to Startup! Daily Hub will start automatically on login.
 ) else (
     echo  Skipped. You can always run setup.cmd again to add it later.
 )

@@ -1,4 +1,4 @@
-/* Agent Hub — Frontend Logic */
+/* Daily Hub — Frontend Logic */
 
 // ─── Auth ─────────────────────────────────────────────────
 async function checkAuth() {
@@ -2130,7 +2130,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!document.hidden) {
             const away = Date.now() - _lastActive;
             if (away > 60000) { // gone for >1 min
-                console.log(`[Agent Hub] Woke after ${Math.round(away/1000)}s — refreshing`);
+                console.log(`[Daily Hub] Woke after ${Math.round(away/1000)}s — refreshing`);
                 loadAllData();
                 connectSSE(); // reconnect in case SSE dropped
             }
@@ -2354,4 +2354,3 @@ function renderToday(data) {
     
     content.innerHTML = sections.join('');
 }
-

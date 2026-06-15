@@ -1,4 +1,4 @@
-"""Agent Hub — main FastAPI application."""
+"""Daily Hub — main FastAPI application."""
 
 import asyncio
 import json
@@ -19,7 +19,7 @@ from agents.triage_engine import get_triage_stats
 from routers import auth_router, outlook_router, crm_router, teams_router, skills_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
-logger = logging.getLogger("agent-hub")
+logger = logging.getLogger("daily-hub")
 
 # Agent instances
 outlook_agent = OutlookAgent()
@@ -30,18 +30,18 @@ all_agents = [outlook_agent, crm_agent]
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Start agents on app startup, stop on shutdown."""
-    logger.info("Agent Hub starting...")
+    logger.info("Daily Hub starting...")
     await outlook_agent.start(lambda: None)  # COM-based, no token needed
     await crm_agent.start(get_crm_token_silent)
     await teams_router.start_agency_proxy()
     yield
-    logger.info("Agent Hub shutting down...")
+    logger.info("Daily Hub shutting down...")
     for agent in all_agents:
         await agent.stop()
     teams_router.stop_agency_proxy()
 
 
-app = FastAPI(title="Agent Hub", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Daily Hub", version="1.0.0", lifespan=lifespan)
 
 # Routers
 app.include_router(auth_router.router)

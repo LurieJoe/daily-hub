@@ -8,7 +8,7 @@ const OUTPUT = path.join(__dirname, "Agent-Hub-Pitch-Deck.pptx");
 let pres = new pptxgen();
 pres.layout = "LAYOUT_16x9";
 pres.author = "Joe Lurie";
-pres.title = "Agent Hub — Personal Desktop Command Center";
+pres.title = "Daily Hub — Personal Desktop Command Center";
 
 // ── Color palette: Ocean Gradient ──
 const C = {
@@ -37,7 +37,7 @@ const mkShadow = () => ({ type: "outer", blur: 8, offset: 3, angle: 135, color: 
 let s1 = pres.addSlide();
 s1.background = { color: C.dark };
 // Large title
-s1.addText("Agent Hub", {
+s1.addText("Daily Hub", {
   x: 0.8, y: 1.0, w: 8.4, h: 1.5,
   fontSize: 54, fontFace: FONT_H, color: C.white, bold: true, margin: 0,
 });
@@ -60,7 +60,7 @@ s1.addText("Joe Lurie  |  UEM CxE  |  Microsoft  |  May 2026", {
 s1.addShape(pres.shapes.RECTANGLE, {
   x: 0.8, y: 2.2, w: 2.5, h: 0.06, fill: { color: C.accent },
 });
-s1.addNotes("Welcome everyone. Today I want to show you Agent Hub — a personal desktop command center I built to unify my daily workflow. It brings together Outlook, Teams, CRM, AI-powered email triage, and a daily briefing into one browser-based dashboard running locally on my machine. No cloud deployment, no Azure App Registration, just a FastAPI server on localhost.");
+s1.addNotes("Welcome everyone. Today I want to show you Daily Hub — a personal desktop command center I built to unify my daily workflow. It brings together Outlook, Teams, CRM, AI-powered email triage, and a daily briefing into one browser-based dashboard running locally on my machine. No cloud deployment, no Azure App Registration, just a FastAPI server on localhost.");
 
 // ═══════════════════════════════════════════════════
 // SLIDE 2 — The Problem
@@ -108,7 +108,7 @@ problems.forEach((p, i) => {
   });
 });
 
-s2.addNotes("Every day, I Alt-Tab between Outlook, Teams, CRM, and the browser over a hundred times. My morning routine is 30 minutes just to get oriented — checking inbox, reviewing calendar conflicts, scanning CRM requests. Important emails get buried under newsletters, and I do the same triage decisions on repeat. Agent Hub eliminates all of this.");
+s2.addNotes("Every day, I Alt-Tab between Outlook, Teams, CRM, and the browser over a hundred times. My morning routine is 30 minutes just to get oriented — checking inbox, reviewing calendar conflicts, scanning CRM requests. Important emails get buried under newsletters, and I do the same triage decisions on repeat. Daily Hub eliminates all of this.");
 
 // ═══════════════════════════════════════════════════
 // SLIDE 3 — The Solution
@@ -139,12 +139,12 @@ s3.addShape(pres.shapes.RECTANGLE, {
   x: 5.8, y: 1.2, w: 3.8, h: 3.8, fill: { color: C.light },
   line: { color: "CCCCCC", width: 1, dashType: "dash" },
 });
-s3.addText("[Screenshot: Agent Hub Dashboard]", {
+s3.addText("[Screenshot: Daily Hub Dashboard]", {
   x: 5.8, y: 2.7, w: 3.8, h: 0.8,
   fontSize: 12, fontFace: FONT_B, color: C.muted, align: "center", valign: "middle", margin: 0,
 });
 
-s3.addNotes("Agent Hub is a single browser tab that shows everything — inbox, calendar, Teams, CRM, AI triage suggestions, and a daily briefing. It runs locally as a FastAPI server on port 5050. No cloud deployment, no App Registration. It auto-starts on Windows login and auto-restarts on crash. The AI learns from your triage decisions over time.");
+s3.addNotes("Daily Hub is a single browser tab that shows everything — inbox, calendar, Teams, CRM, AI triage suggestions, and a daily briefing. It runs locally as a FastAPI server on port 5050. No cloud deployment, no App Registration. It auto-starts on Windows login and auto-restarts on crash. The AI learns from your triage decisions over time.");
 
 // ═══════════════════════════════════════════════════
 // SLIDE 4 — Dashboard Demo
@@ -160,7 +160,7 @@ s4.addShape(pres.shapes.RECTANGLE, {
   x: 0.5, y: 1.2, w: 9.0, h: 4.0, fill: { color: "1A2A3A" },
   line: { color: C.teal, width: 1, dashType: "dash" },
 });
-s4.addText("[Screenshot: Full Agent Hub dashboard with all tiles visible]", {
+s4.addText("[Screenshot: Full Daily Hub dashboard with all tiles visible]", {
   x: 0.5, y: 2.8, w: 9.0, h: 0.8,
   fontSize: 14, fontFace: FONT_B, color: C.muted, align: "center", valign: "middle", margin: 0,
 });
@@ -284,7 +284,7 @@ s6.addText(todayFeats.map((t, i) => ({
   options: { bullet: true, breakLine: i < todayFeats.length - 1, fontSize: 11, fontFace: FONT_B, color: "444444" },
 })), { x: 5.4, y: 2.0, w: 3.9, h: 3.0 });
 
-s6.addNotes("The AI features are where Agent Hub really shines. Email Triage uses Copilot CLI to analyze incoming emails and suggest actions — delete, move, reply. It learns from your actual behavior via a rolling action log. If you always delete newsletters from a certain sender, it starts suggesting that automatically. The Today command center runs 5 AI tasks in parallel — calendar conflicts, action emails, meeting prep, follow-ups, and priorities — all generating in under 30 seconds.");
+s6.addNotes("The AI features are where Daily Hub really shines. Email Triage uses Copilot CLI to analyze incoming emails and suggest actions — delete, move, reply. It learns from your actual behavior via a rolling action log. If you always delete newsletters from a certain sender, it starts suggesting that automatically. The Today command center runs 5 AI tasks in parallel — calendar conflicts, action emails, meeting prep, follow-ups, and priorities — all generating in under 30 seconds.");
 
 // ═══════════════════════════════════════════════════
 // SLIDE 7 — Architecture
@@ -455,7 +455,7 @@ s10.addNotes("Looking ahead, near-term priorities include single-tab enforcement
 let s11 = pres.addSlide();
 s11.background = { color: C.dark };
 
-s11.addText("Agent Hub", {
+s11.addText("Daily Hub", {
   x: 0.8, y: 1.5, w: 8.4, h: 1.2,
   fontSize: 48, fontFace: FONT_H, color: C.white, bold: true, align: "center", margin: 0,
 });
@@ -471,7 +471,7 @@ s11.addText("localhost:5050  |  github.com/jolurie_microsoft/agent-hub", {
   fontSize: 12, fontFace: FONT_B, color: C.muted, align: "center", margin: 0,
 });
 
-s11.addNotes("Thank you! I'd love to do a live demo if there's interest. Agent Hub is running right now on my machine at localhost:5050. Happy to take any questions about the architecture, the AI integration, or how any of the features work. If you're interested in trying it yourself, the repo is on GitHub.");
+s11.addNotes("Thank you! I'd love to do a live demo if there's interest. Daily Hub is running right now on my machine at localhost:5050. Happy to take any questions about the architecture, the AI integration, or how any of the features work. If you're interested in trying it yourself, the repo is on GitHub.");
 
 // ── Write file ──
 pres.writeFile({ fileName: OUTPUT }).then(() => {

@@ -1,6 +1,6 @@
-# Setting Up Teams Integration for Agent Hub
+# Setting Up Teams Integration for Daily Hub
 
-Follow these steps to create an Azure app so Agent Hub can read and respond to your Teams chats.
+Follow these steps to create an Azure app so Daily Hub can read and respond to your Teams chats.
 
 ---
 
@@ -86,9 +86,9 @@ You'll see a page with your new app's details.
 
 ---
 
-## Step 8: Update Agent Hub
+## Step 8: Update Daily Hub
 
-1. Open your `.env` file in Agent Hub folder
+1. Open your `.env` file in the Daily Hub folder
 2. Add this line (replace with YOUR app ID):
 
    ```
@@ -99,7 +99,7 @@ You'll see a page with your new app's details.
 
 ---
 
-## Step 9: Enable Teams in Agent Hub
+## Step 9: Enable Teams in Daily Hub
 
 Come back and tell me when you've done steps 1-8, and I'll help you uncomment the Teams code and test it!
 
@@ -107,8 +107,8 @@ Come back and tell me when you've done steps 1-8, and I'll help you uncomment th
 
 ## What This Does
 
-- **Chat.Read** = Agent Hub can see your Teams chats
-- **Chat.ReadWrite** = Agent Hub can send replies (auto-triage feature)
+- **Chat.Read** = Daily Hub can see your Teams chats
+- **Chat.ReadWrite** = Daily Hub can send replies (auto-triage feature)
 - **Device code flow** = You'll login once by visiting a URL and entering a code
 - **Public client** = No secrets needed (safe for desktop apps)
 

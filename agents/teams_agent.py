@@ -12,7 +12,7 @@ from urllib.parse import urlparse, parse_qs
 import threading
 from agents.base import BaseAgent
 
-logger = logging.getLogger("agent-hub")
+logger = logging.getLogger("daily-hub")
 GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0"
 
 
@@ -27,7 +27,7 @@ class CallbackHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header('Content-type', 'text/html')
             self.end_headers()
-            self.wfile.write(b'<html><body><h1>Sign-in successful!</h1><p>You can close this window and return to Agent Hub.</p></body></html>')
+            self.wfile.write(b'<html><body><h1>Sign-in successful!</h1><p>You can close this window and return to Daily Hub.</p></body></html>')
         else:
             self.send_response(400)
             self.end_headers()
@@ -153,7 +153,7 @@ async def get_recent_chats(token: str, top: int = 20) -> list[dict]:
             },
         )
         if resp.status_code == 403:
-            raise PermissionError("Chat.Read scope requires admin consent. Ask your IT admin to approve Chat.Read permission for the Agent Hub app.")
+            raise PermissionError("Chat.Read scope requires admin consent. Ask your IT admin to approve Chat.Read permission for the Daily Hub app.")
         resp.raise_for_status()
         chats_raw = resp.json().get("value", [])
         return [

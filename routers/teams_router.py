@@ -21,7 +21,7 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-logger = logging.getLogger("agent-hub")
+logger = logging.getLogger("daily-hub")
 router = APIRouter(prefix="/api/teams", tags=["teams"])
 
 # ── Agency MCP proxy management ────────────────────────────
@@ -131,7 +131,7 @@ async def _mcp_initialize():
             "jsonrpc": "2.0", "id": _mcp_id,
             "method": "initialize",
             "params": {"protocolVersion": "2024-11-05", "capabilities": {},
-                       "clientInfo": {"name": "agent-hub", "version": "1.0"}},
+                       "clientInfo": {"name": "daily-hub", "version": "1.0"}},
         }
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.post(f"http://localhost:{AGENCY_PORT}/", json=init_payload)
@@ -990,7 +990,7 @@ async def compose_message(req: ComposeRequest):
     match = _fuzzy_match(name, contacts)
     display_name = match["name"] if match else name
 
-    # 3. Check if intent is too vague (e.g. "about Agent Hub") — ask user for more detail
+    # 3. Check if intent is too vague (e.g. "about Daily Hub") — ask user for more detail
     action_patterns = re.compile(
         r"^(ask|tell|remind|check|let|see if|find out|follow up|inquire|congratulat\w*|thank\w*|wish\w*|invit\w*|say\w*|mention\w*|inform\w*|updat\w*|notify\w*|ping\w*|messag\w*|writ\w*|send\w*|shar\w*|request\w*)",
         re.IGNORECASE,

@@ -1,4 +1,4 @@
-# Agent Hub ⚡
+# Daily Hub ⚡
 
 A personal desktop command center that unifies **Outlook inbox**, **Teams chat**, **AI email triage**, a **daily command center (Today)**, and **Copilot CLI skills** in a single browser tab. Built with FastAPI + vanilla JS, runs locally on `localhost:5050`.
 
@@ -34,12 +34,12 @@ Open **http://localhost:5050** — that's it.
 
 ### Optional Add-ons
 
-- **Copilot CLI Skills** — click **+ Add Agent** to discover and install any Copilot CLI skills from your local machine (e.g., Blog Reviewer, Insight Report Reviewer, Deck Reviewer)
-- **CRM** — requires Dynamics 365 access and a one-time `az login`. Add via **+ Add Agent** if you have CRM credentials
+- **Copilot CLI Skills** — click **+ Add Tile** to discover and install any Copilot CLI skills from your local machine (e.g., Blog Reviewer, Insight Report Reviewer, Deck Reviewer)
+- **CRM** — requires Dynamics 365 access and a one-time `az login`. Add via **+ Add Tile** if you have CRM credentials
 
 ### Auto-Start on Login
 
-A VBS launcher (`start-agent-hub.vbs`) and a Windows Startup shortcut (`Agent Hub.lnk`) are already configured. The server starts automatically when you sign in to Windows — no manual steps needed.
+A VBS launcher (`start-agent-hub.vbs`) and a Windows Startup shortcut (`Daily Hub.lnk`) are already configured. The server starts automatically when you sign in to Windows — no manual steps needed.
 
 If the server was left running from a previous session, `main.py` automatically kills the stale process on port 5050 before starting. Startup errors are logged to `agent-hub.log`.
 
@@ -78,7 +78,7 @@ If the server was left running from a previous session, `main.py` automatically 
   - **Immediate feedback** — input clears instantly, button shows "Sending…", double-send prevented
   - **Failure recovery** — message text restored to input if send fails
 - **AI-powered compose** — natural language compose ("Send message to Dan Andersen asking about the project") with AI message generation
-  - **Smart intent detection** — vague intents (e.g., "about Agent Hub") prompt for more detail instead of sending literal text
+  - **Smart intent detection** — vague intents (e.g., "about Daily Hub") prompt for more detail instead of sending literal text
   - **Recipient resolution** — fuzzy name matching against contacts cache; falls back to UPN prompt if no match found
 - **New chat compose** — send to any user by UPN with send confirmation modal
 - **Hide/unhide chats** — hide noisy chats from view, unhide all via button
@@ -101,7 +101,7 @@ If the server was left running from a previous session, `main.py` automatically 
 - Stats tracked: total calls, suggestions generated, accepted, dismissed
 
 ### 📋 CRM Request Queue *(optional — requires Dynamics 365 access)*
-- Add via **+ Add Agent** button if you have CRM credentials
+- Add via **+ Add Tile** button if you have CRM credentials
 - **Intune CxE customer requests** from Dynamics 365
 - Polls every 30 minutes
 - Shows active requests with status and details
@@ -129,7 +129,7 @@ If the server was left running from a previous session, `main.py` automatically 
 
 ### ⚡ Copilot CLI Skills
 - **Session picker** — click **⌨️ Launch Copilot CLI** in the header to see a list of recent sessions you can resume, or start a new one
-- **Dynamic skill discovery** — click **+ Add Agent** to scan your local `~/.copilot/skills/` for installed skills
+- **Dynamic skill discovery** — click **+ Add Tile** to scan your local `~/.copilot/skills/` for installed skills
 - Skills appear as addable tiles — each user sees their own installed skills
 - **Skill tiles** — paste a file path and press Enter to launch, or click 💬 to open the skill directly
 - **Refresh button** — clear file path input to reset skill tile for next use (↻ in tile header)
@@ -146,7 +146,7 @@ If the server was left running from a previous session, `main.py` automatically 
 ### 🎨 Dashboard UI
 - **Draggable, resizable tiles** via GridStack — layout saved to localStorage
 - **Minimize tiles** — hover to reveal minimize button, collapses tile to header only (persisted across reloads)
-- **Close tiles** — remove tiles you don't need (restorable via Add Agent)
+- **Close tiles** — remove tiles you don't need (restorable via Add Tile)
 - **Light/dark theme toggle** (persisted)
 - **Reset layout** button to restore default arrangement (Outlook, Teams, Today only — confirmation required). Theme preference is preserved.
 - **Real-time updates** via Server-Sent Events (SSE)
@@ -177,7 +177,7 @@ The Azure CLI token is cached and refreshed automatically.
 ```
 ┌──────────────────────────────────────────────────────────┐
 │                   Browser (Dashboard)                    │
-│  Outlook │ Teams │ Today │ Skills (via + Add Agent)      │
+│  Outlook │ Teams │ Today │ Skills (via + Add Tile)       │
 │           ┌─────────────────────────────┐                │
 │           │ Workspace Switcher (⊞)      │                │
 │           │ Dashboard  ←→  Skills       │                │
@@ -206,7 +206,7 @@ The Azure CLI token is cached and refreshed automatically.
 |---------|------------|-------------|
 | **Outlook** | 60s | Unread inbox + Deleted Items meeting requests via COM. Send, reply, delete, move. Meeting handling with optional response sending. @mention detection. |
 | **Teams** | 15s | Chat list and messages via agency.exe MCP proxy on port 9100. Send messages, AI compose, hide chats. Server-side caching, auto-recovery, proactive recycling. |
-| **CRM** | 30min | *(Optional)* Active Intune CxE requests from Dynamics 365. Add via + Add Agent. |
+| **CRM** | 30min | *(Optional)* Active Intune CxE requests from Dynamics 365. Add via + Add Tile. |
 | **Triage** | Per poll | AI-powered email triage via Copilot CLI. Learns from user actions. OOF-aware. |
 | **Today** | On-demand | Daily command center with parallel AI: conflicts, schedule, action emails, meeting prep, priorities. |
 

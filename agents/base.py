@@ -7,7 +7,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-logger = logging.getLogger("agent-hub")
+logger = logging.getLogger("daily-hub")
 
 # Global event queue for SSE — listeners subscribe to this
 _event_subscribers: list[asyncio.Queue] = []

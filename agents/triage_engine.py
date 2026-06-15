@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from agents.ai_cache import get_cached, set_cached
 
-logger = logging.getLogger("agent-hub")
+logger = logging.getLogger("daily-hub")
 
 # Dedicated thread pool for AI/Copilot CLI calls so they don't starve
 # the default executor used by COM-based data fetches.
@@ -653,4 +653,3 @@ Do not add a title or numbering. Just the 3 bullet points with - prefix."""
     except Exception as e:
         logger.error(f"[today] Error generating priorities: {e}")
         return ["Check email", "Review calendar", "Prepare for meetings"]
-

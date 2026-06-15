@@ -1,4 +1,4 @@
-"""Generate Excalidraw diagrams for Agent Hub documentation."""
+"""Generate Excalidraw diagrams for Daily Hub documentation."""
 import json
 import os
 
@@ -53,7 +53,7 @@ def arch_diagram():
         els.append(el)
 
     # Title
-    txt(50, 20, 600, 70, "Agent Hub \u2014 System Architecture", 28)
+    txt(50, 20, 600, 70, "Daily Hub \u2014 System Architecture", 28)
 
     # Browser Layer
     box(50, 100, 1300, 140, "#0078D4", "transparent")

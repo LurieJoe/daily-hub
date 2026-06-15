@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from config import settings
 from agents.base import BaseAgent
 
-logger = logging.getLogger("agent-hub")
+logger = logging.getLogger("daily-hub")
 
 _MOVE_HISTORY_FILE = os.path.join(os.path.dirname(__file__), "..", "move_history.json")
 
@@ -907,4 +907,3 @@ def _get_flagged_emails_sync() -> list[dict]:
     except Exception as e:
         logger.error(f"[outlook] Error getting flagged emails: {e}")
         return []
-

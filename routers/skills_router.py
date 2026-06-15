@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/skills", tags=["skills"])
-logger = logging.getLogger("agent-hub")
+logger = logging.getLogger("daily-hub")
 
 def _find_copilot_exe() -> str:
     """Auto-discover copilot.exe from WinGet packages."""
@@ -35,7 +35,7 @@ SKILL_PROMPTS = {
     "mbr-generator": "Invoke the mbr-generator skill. Generate my Monthly Business Review.",
 }
 
-# Skills that are internal sub-skills or workspaces (hide from Add Agent)
+# Skills that are internal sub-skills or workspaces (hide from Add Tile)
 HIDDEN_SKILLS = {
     "2x2-consolidate", "2x2-create-input", "2x2-export-docx",
     "2x2-pull-insight-reports", "2x2-pull-mbr", "2x2-pull-meeting-notes",

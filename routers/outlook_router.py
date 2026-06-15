@@ -4,7 +4,7 @@ import logging
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-logger = logging.getLogger("agent-hub")
+logger = logging.getLogger("daily-hub")
 from agents.outlook_agent import get_inbox, get_message, send_email, reply_to_email, mark_read, delete_email, move_email, get_folders, respond_to_meeting, process_cancellation, search_inbox
 from agents.triage_engine import log_action, get_suggestions, clear_suggestion, get_triage_stats
 
@@ -316,4 +316,3 @@ async def get_today_summary():
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error generating today summary: {e}")
-

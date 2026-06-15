@@ -8,7 +8,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from agents.outlook_agent import _outlook_com_lock
 
-logger = logging.getLogger("agent-hub")
+logger = logging.getLogger("daily-hub")
 
 
 def _get_outlook():

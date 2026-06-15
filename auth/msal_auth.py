@@ -12,7 +12,7 @@ import subprocess
 
 import msal
 
-logger = logging.getLogger("agent-hub")
+logger = logging.getLogger("daily-hub")
 
 AZ_CMD = r"C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd"
 

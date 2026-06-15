@@ -125,7 +125,7 @@ const doc = new Document({
         new Paragraph({
           alignment: AlignmentType.CENTER,
           spacing: { after: 200 },
-          children: [new TextRun({ text: "Agent Hub", size: 72, bold: true, font: "Arial", color: "0078D4" })],
+          children: [new TextRun({ text: "Daily Hub", size: 72, bold: true, font: "Arial", color: "0078D4" })],
         }),
         new Paragraph({
           alignment: AlignmentType.CENTER,
@@ -173,7 +173,7 @@ const doc = new Document({
         default: new Header({
           children: [new Paragraph({
             children: [
-              new TextRun({ text: "Agent Hub \u2014 Functional Specification", color: "888888", size: 18 }),
+              new TextRun({ text: "Daily Hub \u2014 Functional Specification", color: "888888", size: 18 }),
             ],
             border: { bottom: { style: BorderStyle.SINGLE, size: 2, color: "0078D4", space: 4 } },
           })],
@@ -198,7 +198,7 @@ const doc = new Document({
 
         // ── 1. Executive Summary ──
         h1("1. Executive Summary"),
-        p("**Agent Hub** is a personal desktop command center that unifies an engineer\u2019s daily workflow tools into a single browser-based dashboard. Built with FastAPI and vanilla JavaScript, it runs locally on localhost:5050 and integrates Outlook inbox, Teams chat, CRM request queue, AI-powered email triage, a daily command center, and Copilot CLI skill tiles."),
+        p("**Daily Hub** is a personal desktop command center that unifies an engineer\u2019s daily workflow tools into a single browser-based dashboard. Built with FastAPI and vanilla JavaScript, it runs locally on localhost:5050 and integrates Outlook inbox, Teams chat, CRM request queue, AI-powered email triage, a daily command center, and Copilot CLI skill tiles."),
         p("The application eliminates the need to constantly switch between Outlook, Teams, Dynamics CRM, and other tools by providing a unified, tile-based interface with real-time updates, AI-assisted prioritization, and one-click actions."),
         spacer(),
         h2("1.1 Key Value Propositions"),
@@ -213,13 +213,13 @@ const doc = new Document({
         // ── 2. System Overview ──
         h1("2. System Overview"),
         h2("2.1 Architecture"),
-        p("Agent Hub follows a three-tier architecture:"),
+        p("Daily Hub follows a three-tier architecture:"),
         bullet("**Browser Frontend** \u2014 Vanilla JavaScript with GridStack tile layout, dark/light themes, workspace switching"),
         bullet("**FastAPI Backend** \u2014 Python server on localhost:5050 with REST API endpoints, SSE real-time updates, and agent lifecycle management"),
         bullet("**External Services** \u2014 Desktop Outlook (COM), agency.exe (MCP proxy for Teams), Dynamics 365 (REST), GitHub Copilot CLI (subprocess)"),
         spacer(),
         diagramRef("architecture"),
-        screenshotPlaceholder("Agent Hub system architecture diagram"),
+        screenshotPlaceholder("Daily Hub system architecture diagram"),
         spacer(),
         h2("2.2 Technology Stack"),
         makeTable(
@@ -237,7 +237,7 @@ const doc = new Document({
         ),
         spacer(),
         h2("2.3 Authentication Model"),
-        p("Agent Hub requires **no Azure App Registration**. All authentication uses existing local credentials:"),
+        p("Daily Hub requires **no Azure App Registration**. All authentication uses existing local credentials:"),
         makeTable(
           ["Service", "Auth Method", "Setup Required"],
           [
@@ -288,7 +288,7 @@ const doc = new Document({
         bullet("Non-disruptive auto-sync \u2014 only re-renders when chats are added/removed or unread status changes"),
         spacer(),
         h3("3.2.2 AI-Powered Compose"),
-        p("Users type natural language intents (e.g., \u201CSend message to Dan about the project\u201D) and Agent Hub handles recipient resolution, AI message composition, and delivery."),
+        p("Users type natural language intents (e.g., \u201CSend message to Dan about the project\u201D) and Daily Hub handles recipient resolution, AI message composition, and delivery."),
         diagramRef("teams-compose-flow"),
         screenshotPlaceholder("Teams compose flow diagram showing 3 paths: AI compose, vague intent prompt, and UPN fallback"),
         spacer(),
@@ -366,7 +366,7 @@ const doc = new Document({
         bullet("Launch Copilot CLI skills from the dashboard"),
         bullet("Skill tiles: Blog Reviewer, Insight Report Reviewer, Blog from Transcript, and more"),
         bullet("Enter key support \u2014 paste file path and press Enter to launch"),
-        bullet("Add Agent button dynamically discovers installed Copilot CLI skills"),
+        bullet("Add Tile button dynamically discovers installed Copilot CLI skills"),
         bullet("Skills run in a new Windows Terminal tab"),
         spacer(),
 
@@ -381,7 +381,7 @@ const doc = new Document({
         // ── 4. Data Flows ──
         h1("4. Data Flows"),
         h2("4.1 Real-Time Update Pipeline"),
-        p("Agent Hub uses Server-Sent Events (SSE) for real-time push updates from server to browser:"),
+        p("Daily Hub uses Server-Sent Events (SSE) for real-time push updates from server to browser:"),
         bullet("Each agent (Outlook, CRM) publishes events when data changes"),
         bullet("Browser subscribes to /api/events SSE endpoint"),
         bullet("Status polling detects unread count changes and triggers tile refresh"),
@@ -389,7 +389,7 @@ const doc = new Document({
         spacer(),
         h2("4.2 Teams MCP Communication"),
         p("Communication with Teams uses JSON-RPC 2.0 over HTTP:"),
-        bullet("Agent Hub \u2192 HTTP POST to localhost:9100 \u2192 agency.exe (MCP server)"),
+        bullet("Daily Hub \u2192 HTTP POST to localhost:9100 \u2192 agency.exe (MCP server)"),
         bullet("agency.exe \u2192 Microsoft Graph API \u2192 Teams data"),
         bullet("MCP initialization handshake required before tool calls"),
         bullet("asyncio.Lock protects handshake from concurrent initialization"),
@@ -499,7 +499,7 @@ const doc = new Document({
         bullet("**Mobile responsive** \u2014 adapt layout for tablet/phone access"),
         bullet("**Offline mode** \u2014 cache last-known state for viewing when disconnected"),
         spacer(),
-        p("This document is a living specification. As Agent Hub evolves, sections will be updated to reflect new capabilities and architectural changes.", { alignment: AlignmentType.CENTER }),
+        p("This document is a living specification. As Daily Hub evolves, sections will be updated to reflect new capabilities and architectural changes.", { alignment: AlignmentType.CENTER }),
       ],
     },
   ],

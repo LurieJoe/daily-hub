@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from typing import Optional, Any
 import logging
 
-logger = logging.getLogger("agent-hub")
+logger = logging.getLogger("daily-hub")
 
 # In-memory cache: {cache_key: {"data": ..., "timestamp": ...}}
 _cache: dict[str, dict] = {}

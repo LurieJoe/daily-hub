@@ -5,7 +5,7 @@ import logging
 from config import settings
 from agents.base import BaseAgent
 
-logger = logging.getLogger("agent-hub")
+logger = logging.getLogger("daily-hub")
 
 
 class CRMAgent(BaseAgent):
