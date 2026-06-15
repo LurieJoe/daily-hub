@@ -821,6 +821,7 @@ function analyzeCrmRequest(idx) {
 
 // ─── Teams ─────────────────────────────────────────────────
 let _teamsLastJson = '';
+let _teamsAllChats = [];   // full chat list (including hidden) for restore modal
 let _teamsSyncing = false;
 async function refreshTeams(force) {
     const list = document.getElementById('teams-list');
@@ -908,14 +909,51 @@ function unhideAllTeamsChats() {
     _teamsLastJson = '';          // force re-render on next fetch
     refreshTeams(true);
 }
+function unhideTeamsChat(chatId) {
+    const hidden = _getHiddenChats().filter(id => id !== chatId);
+    localStorage.setItem('agent-hub-hidden-chats', JSON.stringify(hidden));
+    _teamsLastJson = '';
+    refreshTeams(true);
+    showHiddenChatsModal();       // refresh the modal list
+}
+function showHiddenChatsModal() {
+    const hidden = _getHiddenChats();
+    const hiddenChats = _teamsAllChats.filter(c => hidden.includes(c.id));
+    const body = document.getElementById('hidden-chats-body');
+    if (!hiddenChats.length) {
+        closeModal('hidden-chats-modal');
+        return;
+    }
+    body.innerHTML = hiddenChats.map(c => {
+        const typeIcon = c.chat_type === 'oneOnOne' ? '👤' : c.chat_type === 'meeting' ? '📅' : '👥';
+        const timeStr = c.last_time ? formatTime(c.last_time) : '';
+        return `
+        <div class="mail-item" style="display:flex;justify-content:space-between;align-items:center">
+            <div style="flex:1;min-width:0">
+                <div class="mail-from">${typeIcon} ${escHtml(c.topic || 'Chat')}</div>
+                <div class="mail-preview">${escHtml(c.last_from ? c.last_from + ': ' : '')}${escHtml(c.last_message || '')}</div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;flex-shrink:0">
+                <span style="color:#888;font-size:0.7rem;white-space:nowrap">${timeStr}</span>
+                <button onclick="unhideTeamsChat('${escAttr(c.id)}')" class="btn-sm" style="font-size:0.7rem;padding:2px 8px">Restore</button>
+            </div>
+        </div>`;
+    }).join('');
+    body.innerHTML += `<div style="text-align:center;padding:8px"><button onclick="unhideAllTeamsChats();closeModal('hidden-chats-modal')" class="btn-sm" style="font-size:0.7rem">Restore All</button></div>`;
+    document.getElementById('hidden-chats-modal').classList.remove('hidden');
+}
 
 function renderTeams(chats) {
+    _teamsAllChats = chats;
     const list = document.getElementById('teams-list');
     const hidden = _getHiddenChats();
     const visible = chats.filter(c => !hidden.includes(c.id));
     const hiddenCount = chats.length - visible.length;
     if (!visible.length) {
         list.innerHTML = '<p class="tile-placeholder">No recent chats</p>';
+        if (hiddenCount > 0) {
+            list.innerHTML += `<div style="text-align:center;padding:6px"><button onclick="showHiddenChatsModal()" style="background:none;border:none;color:#888;cursor:pointer;font-size:0.7rem">${hiddenCount} hidden chat${hiddenCount > 1 ? 's' : ''} — manage</button></div>`;
+        }
         return;
     }
     list.innerHTML = visible.map((c, i) => {
@@ -935,7 +973,7 @@ function renderTeams(chats) {
         </div>`;
     }).join('');
     if (hiddenCount > 0) {
-        list.innerHTML += `<div style="text-align:center;padding:6px"><button onclick="unhideAllTeamsChats()" style="background:none;border:none;color:#888;cursor:pointer;font-size:0.7rem">Show ${hiddenCount} hidden chat${hiddenCount > 1 ? 's' : ''}</button></div>`;
+        list.innerHTML += `<div style="text-align:center;padding:6px"><button onclick="showHiddenChatsModal()" style="background:none;border:none;color:#888;cursor:pointer;font-size:0.7rem">${hiddenCount} hidden chat${hiddenCount > 1 ? 's' : ''} — manage</button></div>`;
     }
 }
 

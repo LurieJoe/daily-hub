@@ -205,6 +205,17 @@
         </div>
     </div>
 
+    <!-- Hidden Teams Chats Modal -->
+    <div id="hidden-chats-modal" class="modal hidden">
+        <div class="modal-content" style="max-width:500px;max-height:70vh;overflow:hidden;display:flex;flex-direction:column">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">🙈 Hidden Chats</h3>
+                <button onclick="closeModal('hidden-chats-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <div id="hidden-chats-body" style="overflow-y:auto;flex:1"></div>
+        </div>
+    </div>
+
     <!-- CRM Detail Modal -->
     <div id="crm-detail-modal" class="modal hidden">
         <div class="modal-content" style="max-width:600px;max-height:85vh;overflow:hidden;display:flex;flex-direction:column">
