@@ -1563,34 +1563,24 @@ function _applyWorkspaceAndRestore(ws) {
         }
     } catch (e) { /* use defaults */ }
 
-    // Step 1: Show/hide tiles in batch mode
+    // Show/hide tiles and set positions in a single batch
     grid.batchUpdate();
     document.querySelectorAll('.grid-stack-item[data-workspace]').forEach(el => {
         const tileWsList = el.dataset.workspace.split(',').map(s => s.trim());
         if (tileWsList.includes(ws)) {
             el.style.display = '';
-            grid.update(el, { noMove: false, noResize: false });
+            const id = el.getAttribute('gs-id');
+            const p = id && posMap[id];
+            if (p) {
+                grid.update(el, { x: p.x, y: Math.max(0, p.y), w: p.w || 2, h: p.h || 2, noMove: false, noResize: false });
+            } else {
+                grid.update(el, { noMove: false, noResize: false });
+            }
         } else {
             el.style.display = 'none';
         }
     });
     grid.commit();
-
-    // Step 2: Force positions AFTER commit with engine disabled to prevent
-    // GridStack from resolving collisions and shifting tiles
-    if (Object.keys(posMap).length) {
-        const prevNodes = grid.engine.nodes;
-        grid.engine.nodes = [];  // temporarily empty so no collision checks
-        grid.getGridItems().forEach(el => {
-            if (el.style.display === 'none') return;
-            const id = el.getAttribute('gs-id');
-            if (id && posMap[id]) {
-                const p = posMap[id];
-                grid.update(el, { x: p.x, y: Math.max(0, p.y), w: p.w || 2, h: p.h || 2 });
-            }
-        });
-        grid.engine.nodes = prevNodes;
-    }
 }
 
 function _applyWorkspace(ws) {
