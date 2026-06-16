@@ -84,43 +84,133 @@
     --ws-btn-hover-color: #7c3aed;
 }
 
-/* ─── Purple Theme ─────────────────────────────────── */
+/* ─── Purple Theme (light + purple accents) ────────── */
 .theme-purple {
-    --bg-body: #1a1525;
-    --tile-bg: #251e35;
-    --dropdown-bg: #1e1630;
+    --bg-body: #f5f0ff;
+    --tile-bg: #ffffff;
+    --tile-border: rgba(124,58,237,0.12);
+    --tile-border-hover: rgba(124,58,237,0.25);
+    --tile-shadow: rgba(124,58,237,0.1);
+    --tile-header-bg: rgba(124,58,237,0.03);
+    --separator: rgba(124,58,237,0.08);
+    --text-primary: #1a1a1a;
+    --text-secondary: #333;
+    --text-muted: #666;
+    --text-faint: #999;
+    --btn-bg: rgba(124,58,237,0.08);
+    --btn-hover: rgba(124,58,237,0.15);
+    --btn-text: #333;
+    --overlay-btn-bg: rgba(0,0,0,0.06);
+    --item-border: rgba(124,58,237,0.06);
+    --item-hover: rgba(124,58,237,0.04);
+    --dropdown-bg: #fff;
+    --dropdown-border: rgba(124,58,237,0.2);
+    --dropdown-shadow: rgba(124,58,237,0.1);
+    --dropdown-text: #333;
+    --dropdown-hover: rgba(124,58,237,0.06);
+    --modal-shadow: rgba(0,0,0,0.15);
+    --scrollbar: rgba(124,58,237,0.15);
+    --scrollbar-hover: rgba(124,58,237,0.25);
+    --resize-handle: rgba(124,58,237,0.2);
     --accent: #7c3aed;
-    --accent-hover: #8b5cf6;
-    --accent-glow: #a78bfa;
-    --accent-bg: rgba(124,58,237,0.2);
+    --accent-hover: #6d28d9;
+    --accent-glow: #7c3aed;
+    --accent-bg: rgba(124,58,237,0.12);
     --header-from: #7c3aed;
     --header-to: #5b21b6;
+    --toast-shadow: rgba(124,58,237,0.2);
+    --close-hover-bg: rgba(239,68,68,0.15);
+    --close-hover-color: #ef4444;
+    --minimize-hover-bg: rgba(124,58,237,0.15);
+    --minimize-hover-color: #6d28d9;
+    --ws-btn-hover-bg: rgba(124,58,237,0.15);
+    --ws-btn-hover-color: #5b21b6;
 }
 
-/* ─── Green Theme ──────────────────────────────────── */
+/* ─── Green Theme (light + green accents) ──────────── */
 .theme-green {
-    --bg-body: #0f1a14;
-    --tile-bg: #182720;
-    --dropdown-bg: #142118;
+    --bg-body: #f0fdf4;
+    --tile-bg: #ffffff;
+    --tile-border: rgba(5,150,105,0.12);
+    --tile-border-hover: rgba(5,150,105,0.25);
+    --tile-shadow: rgba(5,150,105,0.1);
+    --tile-header-bg: rgba(5,150,105,0.03);
+    --separator: rgba(5,150,105,0.08);
+    --text-primary: #1a1a1a;
+    --text-secondary: #333;
+    --text-muted: #666;
+    --text-faint: #999;
+    --btn-bg: rgba(5,150,105,0.08);
+    --btn-hover: rgba(5,150,105,0.15);
+    --btn-text: #333;
+    --overlay-btn-bg: rgba(0,0,0,0.06);
+    --item-border: rgba(5,150,105,0.06);
+    --item-hover: rgba(5,150,105,0.04);
+    --dropdown-bg: #fff;
+    --dropdown-border: rgba(5,150,105,0.2);
+    --dropdown-shadow: rgba(5,150,105,0.1);
+    --dropdown-text: #333;
+    --dropdown-hover: rgba(5,150,105,0.06);
+    --modal-shadow: rgba(0,0,0,0.15);
+    --scrollbar: rgba(5,150,105,0.15);
+    --scrollbar-hover: rgba(5,150,105,0.25);
+    --resize-handle: rgba(5,150,105,0.2);
     --accent: #059669;
-    --accent-hover: #10b981;
-    --accent-glow: #34d399;
-    --accent-bg: rgba(5,150,105,0.2);
+    --accent-hover: #047857;
+    --accent-glow: #059669;
+    --accent-bg: rgba(5,150,105,0.12);
     --header-from: #059669;
     --header-to: #047857;
+    --toast-shadow: rgba(5,150,105,0.2);
+    --close-hover-bg: rgba(239,68,68,0.15);
+    --close-hover-color: #ef4444;
+    --minimize-hover-bg: rgba(5,150,105,0.15);
+    --minimize-hover-color: #047857;
+    --ws-btn-hover-bg: rgba(5,150,105,0.15);
+    --ws-btn-hover-color: #047857;
 }
 
-/* ─── Orange Theme ─────────────────────────────────── */
+/* ─── Orange Theme (light + orange accents) ────────── */
 .theme-orange {
-    --bg-body: #1a1410;
-    --tile-bg: #2a2018;
-    --dropdown-bg: #231c14;
+    --bg-body: #fffbf0;
+    --tile-bg: #ffffff;
+    --tile-border: rgba(217,119,6,0.12);
+    --tile-border-hover: rgba(217,119,6,0.25);
+    --tile-shadow: rgba(217,119,6,0.1);
+    --tile-header-bg: rgba(217,119,6,0.03);
+    --separator: rgba(217,119,6,0.08);
+    --text-primary: #1a1a1a;
+    --text-secondary: #333;
+    --text-muted: #666;
+    --text-faint: #999;
+    --btn-bg: rgba(217,119,6,0.08);
+    --btn-hover: rgba(217,119,6,0.15);
+    --btn-text: #333;
+    --overlay-btn-bg: rgba(0,0,0,0.06);
+    --item-border: rgba(217,119,6,0.06);
+    --item-hover: rgba(217,119,6,0.04);
+    --dropdown-bg: #fff;
+    --dropdown-border: rgba(217,119,6,0.2);
+    --dropdown-shadow: rgba(217,119,6,0.1);
+    --dropdown-text: #333;
+    --dropdown-hover: rgba(217,119,6,0.06);
+    --modal-shadow: rgba(0,0,0,0.15);
+    --scrollbar: rgba(217,119,6,0.15);
+    --scrollbar-hover: rgba(217,119,6,0.25);
+    --resize-handle: rgba(217,119,6,0.2);
     --accent: #d97706;
-    --accent-hover: #f59e0b;
-    --accent-glow: #fbbf24;
-    --accent-bg: rgba(217,119,6,0.2);
+    --accent-hover: #b45309;
+    --accent-glow: #d97706;
+    --accent-bg: rgba(217,119,6,0.12);
     --header-from: #d97706;
     --header-to: #b45309;
+    --toast-shadow: rgba(217,119,6,0.2);
+    --close-hover-bg: rgba(239,68,68,0.15);
+    --close-hover-color: #ef4444;
+    --minimize-hover-bg: rgba(217,119,6,0.15);
+    --minimize-hover-color: #b45309;
+    --ws-btn-hover-bg: rgba(217,119,6,0.15);
+    --ws-btn-hover-color: #b45309;
 }
 
 /* ─── Body & Header Overrides ──────────────────────── */
