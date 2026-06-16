@@ -1499,6 +1499,7 @@ function switchWorkspace(ws) {
     if (ws === _currentWorkspace) return;
     // Save current workspace's layout before switching
     _saveCurrentWsLayout();
+    console.log(`[layout] Saved ${_currentWorkspace}:`, localStorage.getItem(_wsLayoutKey(_currentWorkspace)));
     _wsSwitching = true;
     _currentWorkspace = ws;
     localStorage.setItem(WS_KEY, ws);
@@ -1506,6 +1507,7 @@ function switchWorkspace(ws) {
     _wsSwitching = false;
     // Now save the correctly restored layout
     _saveCurrentWsLayout();
+    console.log(`[layout] Restored ${ws}:`, localStorage.getItem(_wsLayoutKey(ws)));
 }
 
 function _saveCurrentWsLayout() {
@@ -1545,8 +1547,7 @@ function _restoreWsLayout(ws) {
     }
 }
 
-// Combined show/hide + position restore in a single batch to prevent
-// GridStack from auto-positioning tiles between the two operations
+// Combined show/hide + position restore
 function _applyWorkspaceAndRestore(ws) {
     // Update button active states
     document.querySelectorAll('.ws-btn').forEach(btn => {
@@ -1563,30 +1564,30 @@ function _applyWorkspaceAndRestore(ws) {
         }
     } catch (e) { /* use defaults */ }
 
+    // Disable the engine so GridStack won't auto-position anything
+    grid.engine.float = true;
     grid.batchUpdate();
     document.querySelectorAll('.grid-stack-item[data-workspace]').forEach(el => {
         const tileWsList = el.dataset.workspace.split(',').map(s => s.trim());
         if (tileWsList.includes(ws)) {
             el.style.display = '';
-            grid.update(el, { noMove: false, noResize: false });
+            const id = el.getAttribute('gs-id');
+            const p = id && posMap[id];
+            if (p) {
+                // Set DOM attributes directly before GridStack processes them
+                el.setAttribute('gs-x', p.x);
+                el.setAttribute('gs-y', Math.max(0, p.y));
+                el.setAttribute('gs-w', p.w || 2);
+                el.setAttribute('gs-h', p.h || 2);
+                grid.update(el, { x: p.x, y: Math.max(0, p.y), w: p.w || 2, h: p.h || 2, noMove: false, noResize: false });
+            } else {
+                grid.update(el, { noMove: false, noResize: false });
+            }
         } else {
             el.style.display = 'none';
         }
     });
     grid.commit();
-
-    // Force-apply saved positions AFTER commit — GridStack may override
-    // positions set during batchUpdate when it resolves the layout
-    if (Object.keys(posMap).length) {
-        grid.getGridItems().forEach(el => {
-            if (el.style.display === 'none') return;
-            const id = el.getAttribute('gs-id');
-            if (id && posMap[id]) {
-                const p = posMap[id];
-                grid.update(el, { x: p.x, y: Math.max(0, p.y), w: p.w || 2, h: p.h || 2 });
-            }
-        });
-    }
 }
 
 function _applyWorkspace(ws) {
