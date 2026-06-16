@@ -1502,9 +1502,7 @@ function switchWorkspace(ws) {
     _wsSwitching = true;
     _currentWorkspace = ws;
     localStorage.setItem(WS_KEY, ws);
-    _applyWorkspace(ws);
-    // Restore target workspace's saved positions
-    _restoreWsLayout(ws);
+    _applyWorkspaceAndRestore(ws);
     _wsSwitching = false;
     // Now save the correctly restored layout
     _saveCurrentWsLayout();
@@ -1545,6 +1543,43 @@ function _restoreWsLayout(ws) {
     } catch (e) {
         console.warn('[layout] Failed to restore workspace layout:', e);
     }
+}
+
+// Combined show/hide + position restore in a single batch to prevent
+// GridStack from auto-positioning tiles between the two operations
+function _applyWorkspaceAndRestore(ws) {
+    // Update button active states
+    document.querySelectorAll('.ws-btn').forEach(btn => {
+        btn.classList.toggle('ws-active', btn.dataset.ws === ws);
+    });
+    if (!grid) return;
+
+    // Load saved positions for the target workspace
+    let posMap = {};
+    try {
+        const saved = localStorage.getItem(_wsLayoutKey(ws));
+        if (saved) {
+            JSON.parse(saved).forEach(l => { if (l.id) posMap[l.id] = l; });
+        }
+    } catch (e) { /* use defaults */ }
+
+    grid.batchUpdate();
+    document.querySelectorAll('.grid-stack-item[data-workspace]').forEach(el => {
+        const tileWsList = el.dataset.workspace.split(',').map(s => s.trim());
+        if (tileWsList.includes(ws)) {
+            el.style.display = '';
+            const id = el.getAttribute('gs-id');
+            if (id && posMap[id]) {
+                const p = posMap[id];
+                grid.update(el, { x: p.x, y: Math.max(0, p.y), w: p.w || 2, h: p.h || 2, noMove: false, noResize: false });
+            } else {
+                grid.update(el, { noMove: false, noResize: false });
+            }
+        } else {
+            el.style.display = 'none';
+        }
+    });
+    grid.commit();
 }
 
 function _applyWorkspace(ws) {
@@ -1698,8 +1733,7 @@ function initGrid() {
 
     // Apply active workspace (suppress saves during init transition)
     _wsSwitching = true;
-    _applyWorkspace(_currentWorkspace);
-    _restoreWsLayout(_currentWorkspace);
+    _applyWorkspaceAndRestore(_currentWorkspace);
     _wsSwitching = false;
 }
 
