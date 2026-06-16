@@ -1568,18 +1568,25 @@ function _applyWorkspaceAndRestore(ws) {
         const tileWsList = el.dataset.workspace.split(',').map(s => s.trim());
         if (tileWsList.includes(ws)) {
             el.style.display = '';
-            const id = el.getAttribute('gs-id');
-            if (id && posMap[id]) {
-                const p = posMap[id];
-                grid.update(el, { x: p.x, y: Math.max(0, p.y), w: p.w || 2, h: p.h || 2, noMove: false, noResize: false });
-            } else {
-                grid.update(el, { noMove: false, noResize: false });
-            }
+            grid.update(el, { noMove: false, noResize: false });
         } else {
             el.style.display = 'none';
         }
     });
     grid.commit();
+
+    // Force-apply saved positions AFTER commit — GridStack may override
+    // positions set during batchUpdate when it resolves the layout
+    if (Object.keys(posMap).length) {
+        grid.getGridItems().forEach(el => {
+            if (el.style.display === 'none') return;
+            const id = el.getAttribute('gs-id');
+            if (id && posMap[id]) {
+                const p = posMap[id];
+                grid.update(el, { x: p.x, y: Math.max(0, p.y), w: p.w || 2, h: p.h || 2 });
+            }
+        });
+    }
 }
 
 function _applyWorkspace(ws) {
