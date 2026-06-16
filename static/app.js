@@ -1564,7 +1564,6 @@ function _applyWorkspace(ws) {
         }
     });
     grid.commit();
-    grid.compact();
 }
 
 // Apply saved workspace assignments from localStorage onto DOM
