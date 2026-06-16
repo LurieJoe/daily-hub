@@ -2094,15 +2094,18 @@ function restoreMinimizedState() {
 
 // ─── Theme System ─────────────────────────────────────────
 const THEMES = [
-    { id: 'dark',   label: '🌙 Dark',    swatch: '#2d2d2d' },
-    { id: 'light',  label: '☀️ Light',   swatch: '#f0f2f5' },
-    { id: 'purple', label: '💜 Purple',  swatch: '#7c3aed' },
-    { id: 'green',  label: '💚 Green',   swatch: '#059669' },
-    { id: 'orange', label: '🧡 Orange',  swatch: '#d97706' },
+    { id: 'dark',       label: '🌙 Dark',       swatch: '#2d2d2d' },
+    { id: 'light',      label: '☀️ Light',      swatch: '#f0f2f5' },
+    { id: 'purple',     label: '💜 Purple',     swatch: '#7c3aed' },
+    { id: 'green',      label: '💚 Green',      swatch: '#059669' },
+    { id: 'orange',     label: '🧡 Orange',     swatch: '#d97706' },
+    { id: 'teal',       label: '🩵 Teal',       swatch: '#14b8d2' },
+    { id: 'berry',      label: '🫐 Berry',      swatch: '#b02cb0' },
+    { id: 'cranberry',  label: '🍒 Cranberry',  swatch: '#c42444' },
 ];
 
 function setTheme(name) {
-    document.body.classList.remove('theme-light', 'theme-purple', 'theme-green', 'theme-orange');
+    document.body.classList.remove('theme-light', 'theme-purple', 'theme-green', 'theme-orange', 'theme-teal', 'theme-berry', 'theme-cranberry');
     let resolved = name;
     if (name === 'auto') {
         resolved = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
