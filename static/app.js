@@ -1904,6 +1904,14 @@ function addSkillTile(skillName, description) {
             iconStyle: 'background:rgba(16,185,129,0.15);color:#34d399',
             iconSvg: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>',
         },
+        'meeting-to-fr': {
+            title: 'Extract FRs from Meeting Transcript',
+            description: 'Extract Feature Requests from a meeting transcript.',
+            placeholder: 'Paste transcript file path (C:\\Meetings\\Transcript.docx)',
+            launchLabel: '🚀 Extract FRs',
+            iconStyle: 'background:rgba(251,146,60,0.15);color:#fb923c',
+            iconSvg: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/>',
+        },
     };
     const ov = skillOverrides[skillName] || {};
     // Fallback: convert kebab-case to Title Case
