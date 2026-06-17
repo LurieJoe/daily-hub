@@ -249,7 +249,16 @@ def _format_chat(c: dict, contact_names: dict[str, str] | None = None) -> dict:
     the contacts cache so 1:1 chats show the other person's name.
     """
     topic = c.get("topic") or ""
-    chat_type = c.get("chatType", "")
+    chat_type = c.get("chatType", "") or c.get("chat_type", "") or c.get("type", "")
+    # Infer chat type when MCP doesn't provide it
+    if not chat_type:
+        cid = c.get("id", "")
+        if "meeting_" in cid:
+            chat_type = "meeting"
+        elif topic:
+            chat_type = "group"
+        else:
+            chat_type = "oneOnOne"
     preview = c.get("lastMessagePreview") or {}
     preview_body = preview.get("body", "")
     preview_from = preview.get("from", "")
