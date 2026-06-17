@@ -262,12 +262,11 @@ def _format_chat(c: dict, contact_names: dict[str, str] | None = None) -> dict:
             chat_type = "meeting"
         elif topic:
             chat_type = "group"
-        elif contact_names and cid in contact_names:
-            chat_type = "oneOnOne"
-        # else: leave empty — we can't distinguish unnamed group from 1:1
+        elif cid in _learned_chat_types:
+            chat_type = _learned_chat_types[cid]
+        # else: leave empty — shows 💬 until user opens the chat
 
     if not topic:
-        # Try contacts cache first (always has the *other* person's name)
         if contact_names and cid in contact_names:
             topic = contact_names[cid]
         elif preview_from and not _is_self(preview_from):
@@ -340,6 +339,7 @@ async def teams_status():
 # Cache for ListChats to prevent auto-refresh from hammering agency.exe
 _chats_cache: dict | None = None
 _chats_cache_time: float = 0
+_learned_chat_types: dict[str, str] = {}  # chat_id → "oneOnOne" | "group" (learned when user opens chat)
 _CHATS_CACHE_TTL = 60  # serve cached data for 60s between actual agency calls
 
 # Per-chat messages cache  {chat_id: {"data": ..., "time": float}}
@@ -419,9 +419,23 @@ async def messages(chat_id: str):
         data = await _search_fetch_messages(chat_id)
         raw_msgs = data.get("messages", []) if isinstance(data, dict) else []
         error = data.get("error") if isinstance(data, dict) else None
-        result = {"messages": [_format_message(m) for m in raw_msgs]}
+        formatted_msgs = [_format_message(m) for m in raw_msgs]
+        result = {"messages": formatted_msgs}
         if error:
             result["error"] = error
+
+        # Learn chat type from message senders (excludes bots/system)
+        if formatted_msgs and chat_id not in _learned_chat_types:
+            senders = {m.get("from", "") for m in formatted_msgs if m.get("from")}
+            # Filter out empty/system senders
+            senders.discard("")
+            if len(senders) > 2:
+                _learned_chat_types[chat_id] = "group"
+            elif len(senders) <= 2:
+                _learned_chat_types[chat_id] = "oneOnOne"
+            # Invalidate chats cache so next render picks up the learned type
+            global _chats_cache_time
+            _chats_cache_time = 0
         # Cache errors for only 15s so retries happen sooner
         ttl = 15 if error else _MESSAGES_CACHE_TTL
         _messages_cache[chat_id] = {"data": result, "time": time.time(), "ttl": ttl}
