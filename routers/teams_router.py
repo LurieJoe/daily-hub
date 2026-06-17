@@ -249,33 +249,33 @@ def _format_chat(c: dict, contact_names: dict[str, str] | None = None) -> dict:
     the contacts cache so 1:1 chats show the other person's name.
     """
     topic = c.get("topic") or ""
+    cid = c.get("id", "")
     chat_type = c.get("chatType", "") or c.get("chat_type", "") or c.get("type", "")
-    # Infer chat type when MCP doesn't provide it
-    if not chat_type:
-        cid = c.get("id", "")
-        if "meeting_" in cid:
-            chat_type = "meeting"
-        elif topic:
-            chat_type = "group"
-        else:
-            chat_type = "oneOnOne"
     preview = c.get("lastMessagePreview") or {}
     preview_body = preview.get("body", "")
     preview_from = preview.get("from", "")
     preview_time = preview.get("createdDateTime", "")
 
+    # Infer chat type when MCP doesn't provide it
+    if not chat_type:
+        if "meeting_" in cid:
+            chat_type = "meeting"
+        elif topic:
+            chat_type = "group"
+        elif contact_names and cid in contact_names:
+            chat_type = "oneOnOne"
+        # else: leave empty — we can't distinguish unnamed group from 1:1
+
     if not topic:
         # Try contacts cache first (always has the *other* person's name)
-        cid = c.get("id", "")
         if contact_names and cid in contact_names:
             topic = contact_names[cid]
         elif preview_from and not _is_self(preview_from):
-            # last_from is not the user, so it's the other person
             topic = preview_from
         else:
-            topic = {"oneOnOne": "1:1 Chat", "group": "Group Chat", "meeting": "Meeting Chat"}.get(chat_type, "Chat")
+            topic = "Chat"
     return {
-        "id": c["id"],
+        "id": cid,
         "topic": topic,
         "chat_type": chat_type,
         "has_unread": c.get("hasUnreadMessages", False),

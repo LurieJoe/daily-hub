@@ -884,6 +884,13 @@ function analyzeCrmRequest(idx) {
 let _teamsLastJson = '';
 let _teamsAllChats = [];   // full chat list (including hidden) for restore modal
 let _cliAllSessions = [];  // full session list for hidden sessions modal
+
+function _chatIcon(chatType) {
+    if (chatType === 'oneOnOne') return '👤';
+    if (chatType === 'meeting') return '📅';
+    if (chatType === 'group') return '👥';
+    return '💬';
+}
 let _teamsSyncing = false;
 async function refreshTeams(force) {
     const list = document.getElementById('teams-list');
@@ -987,7 +994,7 @@ function showHiddenChatsModal() {
         return;
     }
     body.innerHTML = hiddenChats.map(c => {
-        const typeIcon = c.chat_type === 'oneOnOne' ? '👤' : c.chat_type === 'meeting' ? '📅' : '👥';
+        const typeIcon = _chatIcon(c.chat_type);
         const timeStr = c.last_time ? formatTime(c.last_time) : '';
         return `
         <div class="mail-item" style="display:flex;justify-content:space-between;align-items:center">
@@ -1019,7 +1026,7 @@ function renderTeams(chats) {
         return;
     }
     list.innerHTML = visible.map((c, i) => {
-        const typeIcon = c.chat_type === 'oneOnOne' ? '👤' : c.chat_type === 'meeting' ? '📅' : '👥';
+        const typeIcon = _chatIcon(c.chat_type);
         const unread = c.has_unread ? ' style="border-left:3px solid #a78bfa"' : '';
         const timeStr = c.last_time ? formatTime(c.last_time) : '';
         return `
