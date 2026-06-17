@@ -372,6 +372,19 @@ async def chats():
 
         # Use existing contacts cache (instant) — refresh in background
         contact_names = {ct["chat_id"]: ct["name"] for ct in _contacts_cache}
+        # Also build a quick inline map for chats where someone else sent last
+        # (so 1:1 detection works even on first load before contacts cache fills)
+        for chat in raw_chats:
+            cid = chat.get("id", "")
+            if cid in contact_names or "meeting_" in cid:
+                continue
+            topic = (chat.get("topic") or "").strip()
+            if topic:
+                continue
+            preview = chat.get("lastMessagePreview") or {}
+            from_name = (preview.get("from") or "").strip()
+            if from_name and not _is_self(from_name):
+                contact_names[cid] = from_name
         # Fire-and-forget background refresh so chats return immediately
         asyncio.create_task(_build_contacts(raw_chats))
 
