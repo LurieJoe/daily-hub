@@ -693,10 +693,13 @@ async function launchCopilotCLI() {
         const hidden = _getHiddenSessions();
         const visible = sessions.filter(s => !hidden.includes(s.id));
 
+        // Cache all sessions so manage modal can display hidden ones
+        _cliAllSessions = sessions;
+
         if (!visible.length) {
             list.innerHTML = '<div class="text-center text-gray-400 text-sm py-4">No recent sessions found</div>';
             if (hidden.length) {
-                list.innerHTML += `<div class="text-center py-2"><button onclick="unhideAllSessions()" class="text-xs" style="color:#888;background:none;border:none;cursor:pointer">${hidden.length} hidden — restore all</button></div>`;
+                list.innerHTML += `<div class="text-center py-2"><button onclick="showHiddenSessionsModal()" style="color:#888;background:none;border:none;cursor:pointer;font-size:0.7rem">${hidden.length} hidden — manage</button></div>`;
             }
             return;
         }
@@ -714,7 +717,7 @@ async function launchCopilotCLI() {
             </div>`;
         }).join('');
         if (hidden.length) {
-            list.innerHTML += `<div class="text-center py-2"><button onclick="unhideAllSessions()" class="text-xs" style="color:#888;background:none;border:none;cursor:pointer">${hidden.length} hidden — restore all</button></div>`;
+            list.innerHTML += `<div class="text-center py-2"><button onclick="showHiddenSessionsModal()" style="color:#888;background:none;border:none;cursor:pointer;font-size:0.7rem">${hidden.length} hidden — manage</button></div>`;
         }
     } catch (e) {
         list.innerHTML = '<div class="text-center text-red-400 text-sm py-4">Failed to load sessions</div>';
@@ -730,9 +733,41 @@ function hideSession(sessionId) {
     localStorage.setItem('agent-hub-hidden-sessions', JSON.stringify(hidden));
     launchCopilotCLI();  // refresh the list
 }
+function unhideSession(sessionId) {
+    let hidden = _getHiddenSessions();
+    hidden = hidden.filter(id => id !== sessionId);
+    localStorage.setItem('agent-hub-hidden-sessions', JSON.stringify(hidden));
+    showHiddenSessionsModal();  // refresh manage modal
+    launchCopilotCLI();  // refresh main list behind modal
+}
 function unhideAllSessions() {
     localStorage.removeItem('agent-hub-hidden-sessions');
-    launchCopilotCLI();  // refresh the list
+    closeModal('hidden-sessions-modal');
+    launchCopilotCLI();
+}
+function showHiddenSessionsModal() {
+    const hidden = _getHiddenSessions();
+    const hiddenSessions = _cliAllSessions.filter(s => hidden.includes(s.id));
+    const body = document.getElementById('hidden-sessions-body');
+    if (!hiddenSessions.length) {
+        closeModal('hidden-sessions-modal');
+        return;
+    }
+    body.innerHTML = hiddenSessions.map(s => {
+        const folder = s.cwd ? s.cwd.split('\\').pop() || s.cwd.split('/').pop() : '';
+        const age = _timeAgo(s.updated);
+        const label = _escHtml(s.label.length > 80 ? s.label.slice(0, 77) + '…' : s.label);
+        return `
+        <div class="mail-item" style="display:flex;justify-content:space-between;align-items:center">
+            <div style="flex:1;min-width:0">
+                <div class="mail-from" style="font-size:0.8rem">${label}</div>
+                <div class="mail-preview">${folder}${folder ? ' · ' : ''}${age}${s.model ? ' · ' + s.model : ''}</div>
+            </div>
+            <button onclick="unhideSession('${s.id}')" class="btn-sm" style="font-size:0.7rem;padding:2px 8px;flex-shrink:0">Restore</button>
+        </div>`;
+    }).join('');
+    body.innerHTML += `<div style="text-align:center;padding:8px"><button onclick="unhideAllSessions()" class="btn-sm" style="font-size:0.7rem">Restore All</button></div>`;
+    document.getElementById('hidden-sessions-modal').classList.remove('hidden');
 }
 
 async function launchCopilotCLISession(sessionId) {
@@ -848,6 +883,7 @@ function analyzeCrmRequest(idx) {
 // ─── Teams ─────────────────────────────────────────────────
 let _teamsLastJson = '';
 let _teamsAllChats = [];   // full chat list (including hidden) for restore modal
+let _cliAllSessions = [];  // full session list for hidden sessions modal
 let _teamsSyncing = false;
 async function refreshTeams(force) {
     const list = document.getElementById('teams-list');

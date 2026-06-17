@@ -339,10 +339,21 @@
         </div>
     </div>
 
+    <!-- Hidden CLI Sessions Modal -->
+    <div id="hidden-sessions-modal" class="modal hidden" onclick="if(event.target===this)closeModal('hidden-sessions-modal')">
+        <div class="modal-content" style="max-width:500px;max-height:70vh;overflow:hidden;display:flex;flex-direction:column">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">🙈 Hidden Sessions</h3>
+                <button onclick="closeModal('hidden-sessions-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <div id="hidden-sessions-body" style="overflow-y:auto;flex:1"></div>
+        </div>
+    </div>
+
     <!-- Toast notification -->
     <div id="toast" class="toast hidden"></div>
 
     <script src="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-all.js"></script>
-    <script src="/static/app.js?v=20260617a"></script>
+    <script src="/static/app.js?v=20260617b"></script>
 </body>
 </html>
