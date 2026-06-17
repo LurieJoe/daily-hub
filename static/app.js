@@ -690,23 +690,49 @@ async function launchCopilotCLI() {
         if (!resp.ok) throw new Error('Failed to load sessions');
         const { sessions } = await resp.json();
 
-        if (!sessions.length) {
+        const hidden = _getHiddenSessions();
+        const visible = sessions.filter(s => !hidden.includes(s.id));
+
+        if (!visible.length) {
             list.innerHTML = '<div class="text-center text-gray-400 text-sm py-4">No recent sessions found</div>';
+            if (hidden.length) {
+                list.innerHTML += `<div class="text-center py-2"><button onclick="unhideAllSessions()" class="text-xs" style="color:#888;background:none;border:none;cursor:pointer">${hidden.length} hidden — restore all</button></div>`;
+            }
             return;
         }
 
-        list.innerHTML = sessions.map(s => {
+        list.innerHTML = visible.map(s => {
             const folder = s.cwd ? s.cwd.split('\\').pop() || s.cwd.split('/').pop() : '';
             const age = _timeAgo(s.updated);
             const label = _escHtml(s.label.length > 80 ? s.label.slice(0, 77) + '…' : s.label);
-            return `<button onclick="launchCopilotCLISession('${s.id}')" class="w-full text-left px-3 py-2 rounded-md hover:bg-white/10 transition mb-1" style="border:1px solid rgba(255,255,255,0.06)">
-                <div class="text-sm truncate" style="color:#e0e0e0">${label}</div>
-                <div class="text-xs mt-1" style="color:#888">${folder}${folder ? ' · ' : ''}${age}${s.model ? ' · ' + s.model : ''}</div>
-            </button>`;
+            return `<div style="position:relative;margin-bottom:4px">
+                <button onclick="launchCopilotCLISession('${s.id}')" class="w-full text-left px-3 py-2 rounded-md hover:bg-white/10 transition" style="border:1px solid rgba(255,255,255,0.06);padding-right:28px">
+                    <div class="text-sm truncate" style="color:#e0e0e0">${label}</div>
+                    <div class="text-xs mt-1" style="color:#888">${folder}${folder ? ' · ' : ''}${age}${s.model ? ' · ' + s.model : ''}</div>
+                </button>
+                <button onclick="hideSession('${s.id}');event.stopPropagation()" title="Hide this session" style="position:absolute;top:8px;right:6px;background:none;border:none;color:#666;cursor:pointer;font-size:0.75rem;padding:2px 4px;border-radius:4px" onmouseover="this.style.color='#f87171'" onmouseout="this.style.color='#666'">✕</button>
+            </div>`;
         }).join('');
+        if (hidden.length) {
+            list.innerHTML += `<div class="text-center py-2"><button onclick="unhideAllSessions()" class="text-xs" style="color:#888;background:none;border:none;cursor:pointer">${hidden.length} hidden — restore all</button></div>`;
+        }
     } catch (e) {
         list.innerHTML = '<div class="text-center text-red-400 text-sm py-4">Failed to load sessions</div>';
     }
+}
+
+function _getHiddenSessions() {
+    try { return JSON.parse(localStorage.getItem('agent-hub-hidden-sessions') || '[]'); } catch { return []; }
+}
+function hideSession(sessionId) {
+    const hidden = _getHiddenSessions();
+    if (!hidden.includes(sessionId)) hidden.push(sessionId);
+    localStorage.setItem('agent-hub-hidden-sessions', JSON.stringify(hidden));
+    launchCopilotCLI();  // refresh the list
+}
+function unhideAllSessions() {
+    localStorage.removeItem('agent-hub-hidden-sessions');
+    launchCopilotCLI();  // refresh the list
 }
 
 async function launchCopilotCLISession(sessionId) {
