@@ -65,6 +65,7 @@ def _get_calendar_items_sync(start_date: datetime, end_date: datetime) -> list[d
                         "optionalAttendees": getattr(appt, "OptionalAttendees", "") or "",
                         "isAllDayEvent": getattr(appt, "AllDayEvent", False),
                         "responseStatus": getattr(appt, "ResponseStatus", 0),  # 0=None, 1=Organizer, 2=Tentative, 3=Accepted, 4=Declined
+                        "busyStatus": getattr(appt, "BusyStatus", 2),  # 0=Free, 1=Tentative, 2=Busy, 3=OOF, 4=WorkingElsewhere
                     })
                 except Exception as e:
                     logger.warning(f"[calendar] Error reading appointment: {e}")
@@ -128,11 +129,13 @@ async def get_next_workday_calendar() -> tuple[str, list[dict]]:
 
 def detect_conflicts(appointments: list[dict]) -> list[dict]:
     """Detect overlapping meetings in a list of appointments. Returns flattened list of conflicting meetings."""
+    # Only consider meetings that actually block time (not "Show As: Free")
+    blocking = [a for a in appointments if a.get("busyStatus", 2) != 0]
     conflicts = []
     seen = set()  # Track which meetings we've already added
     
-    for i, appt1 in enumerate(appointments):
-        for appt2 in appointments[i+1:]:
+    for i, appt1 in enumerate(blocking):
+        for appt2 in blocking[i+1:]:
             try:
                 start1 = datetime.fromisoformat(appt1["start"])
                 end1 = datetime.fromisoformat(appt1["end"])
