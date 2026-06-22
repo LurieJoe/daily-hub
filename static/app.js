@@ -27,11 +27,25 @@
 async function checkAuth() {
     try {
         const resp = await fetch('/auth/status');
-        await resp.json();
+        const data = await resp.json();
         const statusEl = document.getElementById('auth-status');
         const btnEl = document.getElementById('auth-btn');
-        statusEl.textContent = '● Connected';
-        statusEl.classList.add('text-green-300');
+        if (data.user_name) {
+            statusEl.textContent = `● ${data.user_name}`;
+            if (data.profile_mismatch) {
+                statusEl.textContent += ' ⚠️';
+                statusEl.title = `Daily Hub is reading the Outlook profile for "${data.user_name}", which differs from your Windows sign-in (${data.windows_name || 'unknown'}). Mail, Today, and Tasks reflect that mailbox.`;
+                statusEl.classList.remove('text-green-300');
+                statusEl.classList.add('text-amber-300');
+            } else {
+                statusEl.title = '';
+                statusEl.classList.remove('text-amber-300');
+                statusEl.classList.add('text-green-300');
+            }
+        } else {
+            statusEl.textContent = '● Connected';
+            statusEl.classList.add('text-green-300');
+        }
         btnEl.classList.add('hidden');
         loadAllData();
         connectSSE();

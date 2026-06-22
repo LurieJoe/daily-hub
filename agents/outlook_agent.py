@@ -48,6 +48,81 @@ def _com_serialized(fn):
     return wrapper
 
 
+_current_user_cache: dict | None = None
+
+
+def _windows_display_name() -> str | None:
+    """Fallback identity from the Windows/Entra account, no Outlook needed.
+
+    Tries the AD/Entra display name ("Joe Lurie"); falls back to the username.
+    """
+    try:
+        import win32api
+        # NameDisplay (3) → friendly display name for domain/Entra accounts
+        name = win32api.GetUserNameEx(3)
+        if name and name.strip():
+            return name.strip()
+    except Exception:
+        pass
+    return os.environ.get("USERNAME") or None
+
+
+def get_user_identity() -> dict:
+    """Resolve the toolbar identity plus a safeguard for profile mismatch.
+
+    Returns {name, source, mismatch, windows_name}:
+      - name: display name to show (Outlook profile owner, else Windows account)
+      - source: "outlook" | "windows"
+      - mismatch: True if the loaded Outlook profile owner differs from the
+        Windows/Entra sign-in (i.e. Daily Hub is reading a different mailbox)
+      - windows_name: the Windows/Entra display name (shown in the warning tooltip)
+    Cached after first successful resolve.
+    """
+    global _current_user_cache
+    if _current_user_cache is not None:
+        return _current_user_cache
+
+    win_name = _windows_display_name()
+
+    outlook_name = None
+    try:
+        with _outlook_com_lock:
+            ns = _get_outlook()
+            raw = getattr(ns.CurrentUser, "Name", None)
+            outlook_name = raw.strip() if raw else None
+    except Exception as e:
+        logger.warning("[outlook] current user via COM unavailable: %s", e)
+
+    if outlook_name:
+        # Compare display names (not UPN vs SMTP — those legitimately differ
+        # for the same person). A name mismatch means a different profile owner.
+        mismatch = bool(
+            win_name and outlook_name.casefold() != win_name.casefold()
+        )
+        result = {
+            "name": outlook_name,
+            "source": "outlook",
+            "mismatch": mismatch,
+            "windows_name": win_name,
+        }
+    else:
+        result = {
+            "name": win_name,
+            "source": "windows",
+            "mismatch": False,
+            "windows_name": win_name,
+        }
+
+    if result.get("name"):
+        _current_user_cache = result
+    return result
+
+
+def get_current_user_name() -> str | None:
+    """Return just the logged-on user's display name (e.g. "Joe Lurie")."""
+    return get_user_identity().get("name")
+
+
 def _check_mention(ns, body_text: str) -> bool:
     """Check if current user is @mentioned in the email body."""
     try:

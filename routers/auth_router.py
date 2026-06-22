@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 from auth.msal_auth import get_teams_token_silent
+from agents.outlook_agent import get_user_identity
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -14,7 +15,12 @@ async def auth_status():
     Teams: authenticated via device code flow.
     """
     teams_token = get_teams_token_silent()
+    identity = get_user_identity()
     return {
         "authenticated": True,  # Outlook always works via COM
         "teams_authenticated": teams_token is not None,
+        "user_name": identity.get("name"),
+        "identity_source": identity.get("source"),
+        "profile_mismatch": identity.get("mismatch"),
+        "windows_name": identity.get("windows_name"),
     }
