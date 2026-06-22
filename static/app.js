@@ -2190,9 +2190,11 @@ function renderToday(data) {
     }
     
     // 2. Today's Schedule
+    window._todayMeetings = {};
     if (data.todays_meetings && data.todays_meetings.length > 0) {
         const now = new Date();
         const meetingHtml = data.todays_meetings.map(m => {
+            window._todayMeetings[m.id] = m;
             const start = new Date(m.start);
             const end = new Date(m.end);
             const isCurrent = now >= start && now <= end;
@@ -2200,11 +2202,15 @@ function renderToday(data) {
             
             const bgColor = isCurrent ? 'rgba(96,165,250,0.2)' : isNext ? 'rgba(250,204,21,0.2)' : 'rgba(255,255,255,0.05)';
             const label = isCurrent ? '▶ Now' : isNext ? '⏰ Soon' : '';
+            const joinBtn = m.joinUrl
+                ? `<button onclick="event.stopPropagation();joinMeeting('${m.id}')" class="btn-sm btn-primary" style="padding:2px 8px;font-size:0.7rem;flex-shrink:0" title="Join Teams meeting">▶ Join</button>`
+                : '';
             
             return `
-                <div style="padding:8px;background:${bgColor};border-radius:4px;margin-bottom:6px">
-                    <div style="display:flex;justify-content:space-between;align-items:start">
+                <div onclick="openMeetingDetail('${m.id}')" style="padding:8px;background:${bgColor};border-radius:4px;margin-bottom:6px;cursor:pointer" title="Click to view details">
+                    <div style="display:flex;justify-content:space-between;align-items:start;gap:8px">
                         <div style="font-weight:500;font-size:0.85rem">${escHtml(m.subject)}${label ? ` <span style="color:#60a5fa;font-size:0.7rem">${label}</span>` : ''}</div>
+                        ${joinBtn}
                     </div>
                     <div style="font-size:0.75rem;color:#888;margin-top:2px">
                         ${start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} → ${end.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -2218,6 +2224,9 @@ function renderToday(data) {
     } else {
         sections.push(makeCollapsible('📅 Today\'s Schedule', '#60a5fa', '<div style="font-size:0.8rem;color:#888;padding:8px">No meetings scheduled today</div>'));
     }
+    
+    // 2b. Tasks (Microsoft To Do / Outlook Tasks)
+    sections.push(makeCollapsible(`✅ Tasks (${data.tasks?.length || 0})`, '#34d399', renderTasksInner(data.tasks || [])));
     
     // 3. Emails Requiring Action
     if (data.emails_needing_action && data.emails_needing_action.length > 0) {
@@ -2310,4 +2319,149 @@ function renderToday(data) {
     }
     
     content.innerHTML = sections.join('');
+}
+
+// ── Today: Tasks (Microsoft To Do / Outlook Tasks) ──────────────
+function renderTasksInner(tasks) {
+    const rows = tasks.length
+        ? tasks.map(taskRowHtml).join('')
+        : '<div style="font-size:0.8rem;color:#888;padding:8px">No open tasks 🎉</div>';
+    return `
+        <div id="today-tasks-list">${rows}</div>
+        <div style="display:flex;gap:6px;align-items:center;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06)">
+            <input type="text" id="today-task-input" autocomplete="off" placeholder="Add a task…"
+                style="flex:1;font-size:0.78rem;padding:6px 10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);border-radius:6px;color:#e0e0e0;outline:none"
+                onkeydown="if(event.key==='Enter')addTodayTask()">
+            <button onclick="addTodayTask()" class="btn-sm btn-primary" style="padding:4px 10px;font-size:0.75rem" title="Add task">+</button>
+        </div>
+    `;
+}
+
+function taskRowHtml(t) {
+    let dueHtml = '';
+    if (t.dueDate) {
+        const due = new Date(t.dueDate);
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        const overdue = due < today;
+        const dueStr = due.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        dueHtml = `<div style="font-size:0.72rem;color:${overdue ? '#f87171' : '#888'};margin-top:1px">📅 ${overdue ? 'Overdue · ' : ''}${dueStr}</div>`;
+    }
+    const high = t.importance === 2 ? '<span style="color:#f87171;font-size:0.7rem"> ❗</span>' : '';
+    return `
+        <div class="today-task-row" data-id="${escAttr(t.id)}" style="display:flex;align-items:flex-start;gap:8px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.05)">
+            <input type="checkbox" onclick="completeTodayTask('${escAttr(t.id)}', this)" style="margin-top:2px;cursor:pointer">
+            <div style="flex:1;font-size:0.82rem">
+                <div>${escHtml(t.subject)}${high}</div>
+                ${dueHtml}
+            </div>
+        </div>
+    `;
+}
+
+async function reloadTodayTasks() {
+    try {
+        const resp = await fetch('/api/outlook/tasks');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const tasks = data.tasks || [];
+        const list = document.getElementById('today-tasks-list');
+        if (list) {
+            list.innerHTML = tasks.length
+                ? tasks.map(taskRowHtml).join('')
+                : '<div style="font-size:0.8rem;color:#888;padding:8px">No open tasks 🎉</div>';
+        }
+    } catch (e) { /* non-fatal */ }
+}
+
+async function completeTodayTask(entryId, checkbox) {
+    if (checkbox) checkbox.disabled = true;
+    const row = checkbox ? checkbox.closest('.today-task-row') : null;
+    if (row) row.style.opacity = '0.4';
+    try {
+        const resp = await fetch(`/api/outlook/tasks/${encodeURIComponent(entryId)}/complete`, { method: 'POST' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        if (row) row.remove();
+        showToast('Task completed ✅');
+    } catch (e) {
+        if (checkbox) checkbox.disabled = false;
+        if (row) row.style.opacity = '1';
+        showToast('Could not complete task');
+    }
+}
+
+async function addTodayTask() {
+    const input = document.getElementById('today-task-input');
+    if (!input) return;
+    const subject = input.value.trim();
+    if (!subject) return;
+    input.disabled = true;
+    try {
+        const resp = await fetch('/api/outlook/tasks', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ subject })
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        input.value = '';
+        await reloadTodayTasks();
+        showToast('Task added');
+    } catch (e) {
+        showToast('Could not add task');
+    } finally {
+        input.disabled = false;
+        input.focus();
+    }
+}
+
+// ── Today: clickable meetings (detail + Teams join) ─────────────
+function joinMeeting(meetingId) {
+    const m = (window._todayMeetings || {})[meetingId];
+    if (m && m.joinUrl) {
+        window.open(m.joinUrl, '_blank');
+    } else {
+        showToast('No Teams join link for this meeting');
+    }
+}
+
+async function openMeetingDetail(meetingId) {
+    const cached = (window._todayMeetings || {})[meetingId] || {};
+    const modal = document.getElementById('meeting-detail-modal');
+    const body = document.getElementById('meeting-detail-body');
+    if (!modal || !body) return;
+    body.innerHTML = '<p class="tile-placeholder" style="animation:pulse 1.5s infinite">Loading meeting…</p>';
+    modal.classList.remove('hidden');
+
+    try {
+        const resp = await fetch(`/api/outlook/appointment/${encodeURIComponent(meetingId)}`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const m = await resp.json();
+        const start = m.start ? new Date(m.start) : (cached.start ? new Date(cached.start) : null);
+        const end = m.end ? new Date(m.end) : (cached.end ? new Date(cached.end) : null);
+        const timeStr = start && end
+            ? `${start.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} → ${end.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+            : '';
+        const joinUrl = m.joinUrl || cached.joinUrl || '';
+        const meta = [];
+        if (timeStr) meta.push(`🕑 ${escHtml(timeStr)}`);
+        if (m.location) meta.push(`📍 ${escHtml(m.location)}`);
+        if (m.organizer) meta.push(`👤 ${escHtml(m.organizer)}`);
+
+        body.innerHTML = `
+            <div style="font-size:1.05rem;font-weight:600;margin-bottom:8px">${escHtml(m.subject || cached.subject || '(No subject)')}</div>
+            <div style="font-size:0.8rem;color:#888;margin-bottom:12px;line-height:1.6">${meta.join('<br>')}</div>
+            ${joinUrl ? `<button onclick="window.open('${escAttr(joinUrl)}','_blank')" class="btn-sm btn-primary" style="margin-bottom:12px">▶ Join Teams Meeting</button>` : ''}
+            ${m.requiredAttendees ? `<div style="font-size:0.78rem;color:#aaa;margin-bottom:10px"><span style="color:#888">Attendees:</span> ${escHtml(m.requiredAttendees)}</div>` : ''}
+            <div style="font-size:0.82rem;line-height:1.6;white-space:pre-wrap;word-break:break-word;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px">${linkify(escHtml(m.body || 'No description.'))}</div>
+        `;
+    } catch (e) {
+        body.innerHTML = `<p style="color:#f87171;font-size:0.85rem;padding:8px">Error loading meeting: ${e.message}</p>`;
+    }
+}
+
+function linkify(text) {
+    return text.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" style="color:#60a5fa;text-decoration:underline">$1</a>');
+}
+
+function escAttr(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/"/g, '&quot;');
 }

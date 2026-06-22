@@ -5,10 +5,26 @@ On-demand only (no polling) — called from API endpoints.
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from agents.outlook_agent import _outlook_com_lock
 
 logger = logging.getLogger("daily-hub")
+
+# Matches the Teams "Join the meeting" link embedded in invite bodies.
+# Covers both the classic "/l/meetup-join/" and the newer "/meet/" link formats.
+_TEAMS_JOIN_RE = re.compile(r"https://teams\.microsoft\.com/(?:l/meetup-join/|meet/)[^\s>\"']+")
+
+
+def _extract_join_url(text: str) -> str:
+    """Extract a Teams meeting join URL from an invite body, if present."""
+    if not text:
+        return ""
+    match = _TEAMS_JOIN_RE.search(text)
+    if not match:
+        return ""
+    # Strip trailing punctuation that may cling to the URL in plain-text bodies.
+    return match.group(0).rstrip(").,>")
 
 
 def _get_outlook():
@@ -54,6 +70,7 @@ def _get_calendar_items_sync(start_date: datetime, end_date: datetime) -> list[d
             results = []
             for appt in filtered:
                 try:
+                    body = getattr(appt, "Body", "") or ""
                     results.append({
                         "id": appt.EntryID,
                         "subject": appt.Subject or "(No subject)",
@@ -66,6 +83,7 @@ def _get_calendar_items_sync(start_date: datetime, end_date: datetime) -> list[d
                         "isAllDayEvent": getattr(appt, "AllDayEvent", False),
                         "responseStatus": getattr(appt, "ResponseStatus", 0),  # 0=None, 1=Organizer, 2=Tentative, 3=Accepted, 4=Declined
                         "busyStatus": getattr(appt, "BusyStatus", 2),  # 0=Free, 1=Tentative, 2=Busy, 3=OOF, 4=WorkingElsewhere
+                        "joinUrl": _extract_join_url(body),
                     })
                 except Exception as e:
                     logger.warning(f"[calendar] Error reading appointment: {e}")
@@ -87,6 +105,31 @@ async def get_today_calendar() -> list[dict]:
     confirmed_appointments = [appt for appt in appointments if appt.get("responseStatus", 0) != 2]
     
     return confirmed_appointments
+
+
+def _get_appointment_detail_sync(entry_id: str) -> dict:
+    """Fetch a single appointment's full detail (including body) by EntryID."""
+    with _outlook_com_lock:
+        ns = _get_outlook()
+        appt = ns.GetItemFromID(entry_id)
+        body = getattr(appt, "Body", "") or ""
+        return {
+            "id": appt.EntryID,
+            "subject": appt.Subject or "(No subject)",
+            "start": _com_date_to_iso(appt.Start),
+            "end": _com_date_to_iso(appt.End),
+            "location": getattr(appt, "Location", "") or "",
+            "organizer": getattr(appt, "Organizer", "") or "",
+            "requiredAttendees": getattr(appt, "RequiredAttendees", "") or "",
+            "optionalAttendees": getattr(appt, "OptionalAttendees", "") or "",
+            "body": body,
+            "joinUrl": _extract_join_url(body),
+        }
+
+
+async def get_appointment_detail(entry_id: str) -> dict:
+    """Get full detail (description + Teams join link) for one appointment."""
+    return await asyncio.to_thread(_get_appointment_detail_sync, entry_id)
 
 
 async def get_tomorrow_calendar() -> list[dict]:

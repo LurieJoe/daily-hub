@@ -136,6 +136,17 @@
 
     </div>
 
+    <!-- Meeting Detail Modal -->
+    <div id="meeting-detail-modal" class="modal hidden" onclick="if(event.target===this)closeModal('meeting-detail-modal')">
+        <div class="modal-content" style="max-width:640px;max-height:85vh;overflow-y:auto">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">📅 Meeting</h3>
+                <button onclick="closeModal('meeting-detail-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <div id="meeting-detail-body"></div>
+        </div>
+    </div>
+
     <!-- Email Detail Modal -->
     <div id="mail-detail-modal" class="modal hidden">
         <div class="modal-content" style="max-width:700px;max-height:85vh;overflow-y:auto">
@@ -315,6 +326,6 @@
     <div id="toast" class="toast hidden"></div>
 
     <script src="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-all.js"></script>
-    <script src="/static/app.js?v=20260617c"></script>
+    <script src="/static/app.js?v=20260622a"></script>
 </body>
 </html>

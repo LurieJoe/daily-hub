@@ -25,6 +25,11 @@ class MoveRequest(BaseModel):
     folder_path: str
 
 
+class CreateTaskRequest(BaseModel):
+    subject: str
+    due_date: str | None = None
+
+
 @router.get("/inbox")
 async def inbox(top: int = 20, skip: int = 0):
     """Get inbox messages from local Outlook."""
@@ -215,15 +220,21 @@ async def get_today_summary():
     from agents.calendar_agent import get_today_calendar, get_next_workday_calendar, detect_conflicts
     from agents.outlook_agent import get_recent_emails_for_action, get_sent_awaiting_reply, get_flagged_emails
     from agents.triage_engine import detect_action_needed, generate_meeting_prep, generate_top_priorities
+    from agents.tasks_agent import get_tasks
     
     # Check if weekend
     today = datetime.now()
     if today.weekday() in [5, 6]:  # Saturday or Sunday
+        try:
+            weekend_tasks = await get_tasks()
+        except Exception:
+            weekend_tasks = []
         return {
             "is_weekend": True,
             "message": "Weekend — enjoy your time off!",
             "calendar_conflicts": [],
             "todays_meetings": [],
+            "tasks": weekend_tasks,
             "emails_needing_action": [],
             "yesterday_followups": {"sent_awaiting_reply": [], "flagged": []},
             "next_workday_prep": [],
@@ -242,13 +253,15 @@ async def get_today_summary():
             (next_workday_name, next_workday_meetings),
             recent_emails,
             sent_awaiting_reply,
-            flagged_emails
+            flagged_emails,
+            tasks
         ) = await asyncio.gather(
             get_today_calendar(),
             get_next_workday_calendar(),
             get_recent_emails_for_action(),
             get_sent_awaiting_reply(),
-            get_flagged_emails()
+            get_flagged_emails(),
+            get_tasks()
         )
         _t1 = _time.perf_counter()
         logger.info(f"[today] Phase 1 (data fetch): {_t1-_t0:.1f}s — meetings={len(todays_meetings)}, next_workday={len(next_workday_meetings)}, emails={len(recent_emails)}")
@@ -304,6 +317,7 @@ async def get_today_summary():
             "is_weekend": False,
             "calendar_conflicts": calendar_conflicts,
             "todays_meetings": todays_meetings,
+            "tasks": tasks,
             "emails_needing_action": emails_needing_action,
             "yesterday_followups": {
                 "sent_awaiting_reply": sent_awaiting_reply,
@@ -316,3 +330,48 @@ async def get_today_summary():
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error generating today summary: {e}")
+
+
+@router.get("/appointment/{entry_id:path}")
+async def appointment_detail(entry_id: str):
+    """Get a single appointment's full detail (description + Teams join link)."""
+    from agents.calendar_agent import get_appointment_detail
+    try:
+        return await get_appointment_detail(entry_id)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching appointment: {e}")
+
+
+@router.get("/tasks")
+async def list_tasks():
+    """List open (incomplete) Outlook tasks / Microsoft To Do items."""
+    from agents.tasks_agent import get_tasks
+    try:
+        return {"tasks": await get_tasks()}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching tasks: {e}")
+
+
+@router.post("/tasks")
+async def add_task(req: CreateTaskRequest):
+    """Create a new task."""
+    from agents.tasks_agent import create_task
+    subject = (req.subject or "").strip()
+    if not subject:
+        raise HTTPException(status_code=400, detail="Task subject is required")
+    try:
+        task = await create_task(subject=subject, due_date=req.due_date)
+        return {"status": "created", "task": task}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error creating task: {e}")
+
+
+@router.post("/tasks/{entry_id:path}/complete")
+async def finish_task(entry_id: str):
+    """Mark a task as complete."""
+    from agents.tasks_agent import complete_task
+    try:
+        await complete_task(entry_id)
+        return {"status": "completed"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error completing task: {e}")
