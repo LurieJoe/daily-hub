@@ -38,7 +38,7 @@
             <button onclick="launchCopilotCLI()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition ml-4" title="Launch Copilot CLI in a new terminal">⌨️ Launch Copilot CLI</button>
             <button onclick="addAgent()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition" title="Add a new tile">+ Add Tile</button>
             <div id="workspace-switcher" style="display:inline-flex;gap:2px;margin-left:16px;background:rgba(255,255,255,0.1);border-radius:6px;padding:2px">
-                <button onclick="switchWorkspace('dashboard')" data-ws="dashboard" class="ws-btn ws-active" title="Outlook, Teams, Calendar, CRM">🏠 Dashboard</button>
+                <button onclick="switchWorkspace('dashboard')" data-ws="dashboard" class="ws-btn ws-active" title="Outlook, Teams, Calendar">🏠 Dashboard</button>
                 <button onclick="switchWorkspace('skills')" data-ws="skills" class="ws-btn" title="Skills & Agents">⚡ Skills</button>
             </div>
         </div>
@@ -118,34 +118,6 @@
             </div></div>
         </div>
 
-        <!-- CRM Requests (hidden by default for new installs — restorable via Add Tile) -->
-        <div class="grid-stack-item" gs-id="crm" gs-w="4" gs-h="3" gs-x="0" gs-y="3" gs-min-w="2" gs-min-h="2" data-workspace="dashboard">
-            <div class="grid-stack-item-content"><div class="tile" data-agent="crm">
-                <div class="tile-header drag-handle">
-                    <div class="tile-title">
-                        <span class="tile-icon tile-icon-green">
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/>
-                            </svg>
-                        </span>
-                        <h2>CRM Requests</h2>
-                        <span id="crm-badge" class="badge hidden">0</span>
-                        <span id="status-crm" class="tile-status">
-                            <span class="status-dot bg-gray-500"></span><span class="status-text">—</span>
-                        </span>
-                    </div>
-                    <button onclick="refreshCRM(); showToast('Refreshing CRM…')" class="btn-sm">↻</button>
-                </div>
-                <div id="crm-filters" style="padding:4px 10px 0;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-                    <span style="font-size:0.7rem;color:#888">Filter:</span>
-                    <button class="crm-filter-chip active" data-filter="all" onclick="filterCRM('all')">All</button>
-                </div>
-                <div id="crm-list" class="tile-content">
-                    <p class="tile-placeholder">Sign in to view requests</p>
-                </div>
-            </div></div>
-        </div>
-
         <!-- Today -->
         <div class="grid-stack-item" gs-id="today" gs-w="2" gs-h="3" gs-x="5" gs-y="3" gs-min-w="2" gs-min-h="2" data-workspace="dashboard">
             <div class="grid-stack-item-content"><div class="tile" data-agent="today">
@@ -216,17 +188,6 @@
                 <button onclick="closeModal('hidden-chats-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
             </div>
             <div id="hidden-chats-body" style="overflow-y:auto;flex:1"></div>
-        </div>
-    </div>
-
-    <!-- CRM Detail Modal -->
-    <div id="crm-detail-modal" class="modal hidden">
-        <div class="modal-content" style="max-width:600px;max-height:85vh;overflow:hidden;display:flex;flex-direction:column">
-            <div class="flex justify-between items-center mb-4">
-                <h3 class="text-lg font-semibold">📋 CRM Request</h3>
-                <button onclick="closeModal('crm-detail-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
-            </div>
-            <div id="crm-detail-body" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
         </div>
     </div>
 

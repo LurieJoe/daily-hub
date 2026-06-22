@@ -1,20 +1,16 @@
 """Authentication — no app registration needed.
 
 Outlook uses COM automation (no token).
-CRM uses Azure CLI to get Dynamics 365 tokens.
 Teams uses device code flow with the pre-registered Graph PowerShell SDK app.
 """
 
 import json
 import logging
 import os
-import subprocess
 
 import msal
 
 logger = logging.getLogger("daily-hub")
-
-AZ_CMD = r"C:\Program Files\Microsoft SDKs\Azure\CLI2\wbin\az.cmd"
 
 # Pre-registered Microsoft app IDs — no app registration needed.
 # Ordered by likelihood of passing Conditional Access policies.
@@ -176,54 +172,3 @@ def teams_logout() -> None:
     """Clear Teams token cache."""
     if os.path.exists(_TEAMS_CACHE_FILE):
         os.remove(_TEAMS_CACHE_FILE)
-
-
-def _az_token(resource: str) -> str | None:
-    """Get an access token from Azure CLI for the given resource."""
-    try:
-        result = subprocess.run(
-            [AZ_CMD, "account", "get-access-token",
-             "--resource", resource,
-             "--query", "accessToken", "-o", "tsv"],
-            capture_output=True, text=True, timeout=30,
-            shell=False,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.strip()
-        logger.debug(f"AZ CLI token for {resource} failed: {result.stderr.strip()}")
-    except Exception as e:
-        logger.debug(f"AZ CLI token error ({resource}): {e}")
-    return None
-
-
-def get_crm_token_silent() -> str | None:
-    """Get a Dynamics 365 CRM token via Azure CLI."""
-    return _az_token("https://m365crm.crm.dynamics.com")
-
-
-def is_az_logged_in() -> bool:
-    """Check if the user is logged into Azure CLI."""
-    try:
-        result = subprocess.run(
-            [AZ_CMD, "account", "show", "--query", "user.name", "-o", "tsv"],
-            capture_output=True, text=True, timeout=15,
-            shell=False,
-        )
-        return result.returncode == 0 and bool(result.stdout.strip())
-    except Exception:
-        return False
-
-
-def get_az_user() -> str | None:
-    """Get the currently signed-in Azure CLI user."""
-    try:
-        result = subprocess.run(
-            [AZ_CMD, "account", "show", "--query", "user.name", "-o", "tsv"],
-            capture_output=True, text=True, timeout=15,
-            shell=False,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.strip()
-    except Exception:
-        pass
-    return None

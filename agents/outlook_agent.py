@@ -659,7 +659,7 @@ def _search_inbox_sync(query: str, top: int = 20) -> list[dict]:
         f" OR \"urn:schemas:httpmail:fromname\" LIKE '%{q}%'"
     )
 
-    tag = f"AgentHub_{id(query)}"
+    tag = f"DailyHub_{id(query)}"
     search = app.AdvancedSearch(scope, dasl, True, tag)
 
     # Wait for AdvancedSearch to populate results (uses Windows Search index)

@@ -11,20 +11,17 @@ from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
 from sse_starlette.sse import EventSourceResponse
 
 from config import settings
-from auth.msal_auth import get_crm_token_silent
 from agents.base import subscribe, unsubscribe
 from agents.outlook_agent import OutlookAgent
-from agents.crm_agent import CRMAgent
 from agents.triage_engine import get_triage_stats
-from routers import auth_router, outlook_router, crm_router, teams_router, skills_router
+from routers import auth_router, outlook_router, teams_router, skills_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
 logger = logging.getLogger("daily-hub")
 
 # Agent instances
 outlook_agent = OutlookAgent()
-crm_agent = CRMAgent()
-all_agents = [outlook_agent, crm_agent]
+all_agents = [outlook_agent]
 
 
 @asynccontextmanager
@@ -32,7 +29,6 @@ async def lifespan(app: FastAPI):
     """Start agents on app startup, stop on shutdown."""
     logger.info("Daily Hub starting...")
     await outlook_agent.start(lambda: None)  # COM-based, no token needed
-    await crm_agent.start(get_crm_token_silent)
     await teams_router.start_agency_proxy()
     yield
     logger.info("Daily Hub shutting down...")
@@ -46,7 +42,6 @@ app = FastAPI(title="Daily Hub", version="1.0.0", lifespan=lifespan)
 # Routers
 app.include_router(auth_router.router)
 app.include_router(outlook_router.router)
-app.include_router(crm_router.router)
 app.include_router(teams_router.router)
 app.include_router(skills_router.router)
 

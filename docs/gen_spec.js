@@ -8,7 +8,7 @@ const {
 
 const path = require("path");
 
-const OUTPUT = path.join(__dirname, "Agent-Hub-Functional-Spec.docx");
+const OUTPUT = path.join(__dirname, "Daily Hub Functional Spec.docx");
 
 // ── Helpers ──────────────────────────────────────────────
 const W = 9360; // content width (US Letter 1" margins)
@@ -145,7 +145,7 @@ const doc = new Document({
         new Paragraph({
           alignment: AlignmentType.CENTER,
           spacing: { after: 100 },
-          children: [new TextRun({ text: "Outlook \u2022 Teams \u2022 CRM \u2022 AI Triage \u2022 Daily Briefing \u2022 Skills", size: 22, color: "888888" })],
+          children: [new TextRun({ text: "Outlook \u2022 Teams \u2022 AI Triage \u2022 Daily Briefing \u2022 Skills", size: 22, color: "888888" })],
         }),
         spacer(), spacer(), spacer(), spacer(),
         new Paragraph({
@@ -198,11 +198,11 @@ const doc = new Document({
 
         // ── 1. Executive Summary ──
         h1("1. Executive Summary"),
-        p("**Daily Hub** is a personal desktop command center that unifies an engineer\u2019s daily workflow tools into a single browser-based dashboard. Built with FastAPI and vanilla JavaScript, it runs locally on localhost:5050 and integrates Outlook inbox, Teams chat, CRM request queue, AI-powered email triage, a daily command center, and Copilot CLI skill tiles."),
-        p("The application eliminates the need to constantly switch between Outlook, Teams, Dynamics CRM, and other tools by providing a unified, tile-based interface with real-time updates, AI-assisted prioritization, and one-click actions."),
+        p("**Daily Hub** is a personal desktop command center that unifies an engineer\u2019s daily workflow tools into a single browser-based dashboard. Built with FastAPI and vanilla JavaScript, it runs locally on localhost:5050 and integrates Outlook inbox, Teams chat, AI-powered email triage, a daily command center, and Copilot CLI skill tiles."),
+        p("The application eliminates the need to constantly switch between Outlook, Teams, and other tools by providing a unified, tile-based interface with real-time updates, AI-assisted prioritization, and one-click actions."),
         spacer(),
         h2("1.1 Key Value Propositions"),
-        bullet("Unified view of email, chat, CRM, and calendar in one screen"),
+        bullet("Unified view of email, chat, and calendar in one screen"),
         bullet("AI-powered email triage with learning from user actions"),
         bullet("Daily command center with parallel AI-generated briefings"),
         bullet("Natural language Teams compose with AI message generation"),
@@ -216,7 +216,7 @@ const doc = new Document({
         p("Daily Hub follows a three-tier architecture:"),
         bullet("**Browser Frontend** \u2014 Vanilla JavaScript with GridStack tile layout, dark/light themes, workspace switching"),
         bullet("**FastAPI Backend** \u2014 Python server on localhost:5050 with REST API endpoints, SSE real-time updates, and agent lifecycle management"),
-        bullet("**External Services** \u2014 Desktop Outlook (COM), agency.exe (MCP proxy for Teams), Dynamics 365 (REST), GitHub Copilot CLI (subprocess)"),
+        bullet("**External Services** \u2014 Desktop Outlook (COM), agency.exe (MCP proxy for Teams), GitHub Copilot CLI (subprocess)"),
         spacer(),
         diagramRef("architecture"),
         screenshotPlaceholder("Daily Hub system architecture diagram"),
@@ -229,7 +229,6 @@ const doc = new Document({
             ["Frontend", "Vanilla JS / GridStack / CSS", "Tile-based dashboard with drag/resize"],
             ["Outlook", "pywin32 COM automation", "Read inbox, send/reply/delete, meetings"],
             ["Teams", "agency.exe MCP proxy (HTTP)", "Chat list, messages, send via JSON-RPC"],
-            ["CRM", "Azure CLI token + httpx", "Dynamics 365 REST API queries"],
             ["AI", "GitHub Copilot CLI subprocess", "Email triage, message compose, meeting prep"],
             ["Real-time", "Server-Sent Events (SSE)", "Push updates to browser"],
           ],
@@ -243,7 +242,6 @@ const doc = new Document({
           [
             ["Outlook", "COM automation (local Outlook app)", "None \u2014 Outlook must be running"],
             ["Teams", "agency.exe MCP proxy (existing SSO)", "None \u2014 agency.exe handles auth"],
-            ["CRM", "Azure CLI token", "One-time: az login"],
           ],
           [2000, 4360, 3000],
         ),
@@ -323,26 +321,15 @@ const doc = new Document({
         bullet("Stats tracked: total calls, suggestions generated, accepted, dismissed"),
         spacer(),
 
-        // 3.4 CRM
-        h2("3.4 CRM Request Queue"),
-        p("Displays active Intune CxE customer requests from Dynamics 365 CRM."),
-        screenshotPlaceholder("CRM request queue tile showing active customer requests with status"),
-        spacer(),
-        bullet("Polls every 30 minutes via Azure CLI token authentication"),
-        bullet("Shows active requests with status, customer name, and details"),
-        bullet("Click any request for full detail view"),
-        bullet("Flicker-free refresh \u2014 only shows \u201CLoading...\u201D on initial load"),
-        spacer(),
-
-        // 3.5 Today
-        h2("3.5 Today \u2014 Daily Command Center"),
+        // 3.4 Today
+        h2("3.4 Today \u2014 Daily Command Center"),
         p("An on-demand daily digest that provides a WorkIQ-style summary of the user\u2019s day, powered by parallel AI processing."),
         screenshotPlaceholder("Today tile showing calendar conflicts, schedule, action emails, meeting prep, and priorities"),
         spacer(),
         diagramRef("today-flow"),
         screenshotPlaceholder("Today command center parallel AI pipeline diagram"),
         spacer(),
-        h3("3.5.1 Parallel AI Pipeline"),
+        h3("3.4.1 Parallel AI Pipeline"),
         p("All AI tasks run simultaneously via asyncio.gather():"),
         bullet("**Calendar Conflicts** \u2014 detects overlapping meetings, highlights in red warning box"),
         bullet("**Today\u2019s Schedule** \u2014 current and upcoming meetings with location and time"),
@@ -351,7 +338,7 @@ const doc = new Document({
         bullet("**Follow-ups** \u2014 sent emails awaiting replies and flagged items"),
         bullet("**Top 3 Priorities** \u2014 AI-suggested priorities with customer-first logic"),
         spacer(),
-        h3("3.5.2 Smart Features"),
+        h3("3.4.2 Smart Features"),
         bullet("Weekend detection \u2192 shows \u201CWeekend \u2014 enjoy your time off!\u201D"),
         bullet("Monday scans 3 days of email (covers weekend); Tue\u2013Fri scans 1 day"),
         bullet("Excludes tentative meetings from prep"),
@@ -359,8 +346,8 @@ const doc = new Document({
         bullet("Collapsible sections with click-to-expand (\u25BC/\u25B6 icons)"),
         spacer(),
 
-        // 3.6 Skills
-        h2("3.6 Copilot CLI Skills"),
+        // 3.5 Skills
+        h2("3.5 Copilot CLI Skills"),
         screenshotPlaceholder("Skills workspace showing Blog Reviewer, Insight Report Reviewer, and other skill tiles"),
         spacer(),
         bullet("Launch Copilot CLI skills from the dashboard"),
@@ -370,8 +357,8 @@ const doc = new Document({
         bullet("Skills run in a new Windows Terminal tab"),
         spacer(),
 
-        // 3.7 Workspace Switcher
-        h2("3.7 Workspace Switcher"),
+        // 3.6 Workspace Switcher
+        h2("3.6 Workspace Switcher"),
         bullet("Multiple workspaces: \u201C\uD83C\uDFE0 Dashboard\u201D and \u201C\u26A1 Skills\u201D views via header buttons"),
         bullet("Per-tile assignment \u2014 hover any tile to reveal \u229E button, assign to Dashboard, Skills, or both"),
         bullet("Independent layouts \u2014 tile positions and sizes stored separately per workspace"),
@@ -382,7 +369,7 @@ const doc = new Document({
         h1("4. Data Flows"),
         h2("4.1 Real-Time Update Pipeline"),
         p("Daily Hub uses Server-Sent Events (SSE) for real-time push updates from server to browser:"),
-        bullet("Each agent (Outlook, CRM) publishes events when data changes"),
+        bullet("Each agent (Outlook) publishes events when data changes"),
         bullet("Browser subscribes to /api/events SSE endpoint"),
         bullet("Status polling detects unread count changes and triggers tile refresh"),
         bullet("Teams uses independent 15-second polling with caching (not SSE)"),
@@ -419,9 +406,9 @@ const doc = new Document({
         spacer(),
         h2("5.2 Server Auto-Restart"),
         bullet("start-loop.cmd provides infinite restart loop with 5-second delay between restarts"),
-        bullet("start-agent-hub.vbs launches on Windows login via Startup shortcut"),
+        bullet("start-daily-hub.vbs launches on Windows login via Startup shortcut"),
         bullet("main.py auto-kills stale process on port 5050 before starting"),
-        bullet("All output logged to agent-hub.log for debugging"),
+        bullet("All output logged to daily-hub.log for debugging"),
         spacer(),
         h2("5.3 Frontend Resilience"),
         bullet("Toast notifications for transient errors (non-blocking)"),
@@ -437,10 +424,8 @@ const doc = new Document({
           ["Setting", "Default", "Description"],
           [
             ["OUTLOOK_POLL_INTERVAL", "60", "Seconds between inbox polls"],
-            ["CRM_POLL_INTERVAL", "1800", "Seconds between CRM polls (30 minutes)"],
             ["HOST", "127.0.0.1", "Server bind address"],
             ["PORT", "5050", "Server port"],
-            ["CRM_BASE_URL", "https://m365crm.crm.dynamics.com", "Dynamics 365 org URL"],
           ],
           [3000, 1860, 4500],
         ),
@@ -449,7 +434,7 @@ const doc = new Document({
         // ── 7. Security ──
         h1("7. Security Considerations"),
         bullet("**Local-only** \u2014 server binds to 127.0.0.1, not accessible from network"),
-        bullet("**No stored credentials** \u2014 uses existing OS-level auth (COM, Azure CLI, SSO)"),
+        bullet("**No stored credentials** \u2014 uses existing OS-level auth (COM, SSO)"),
         bullet("**No cloud dependencies** \u2014 all processing happens locally"),
         bullet("**No telemetry** \u2014 no data sent to external services beyond the integrated APIs"),
         bullet("**Triage data** \u2014 action log stored locally in triage_log.json (auto-managed rolling window)"),
@@ -478,10 +463,10 @@ const doc = new Document({
           [
             ["main.py", "FastAPI app, agent lifecycle, SSE, auto-port-cleanup"],
             ["config.py", "Settings from .env"],
-            ["start-agent-hub.vbs", "Windows auto-start launcher"],
+            ["start-daily-hub.vbs", "Windows auto-start launcher"],
             ["start-loop.cmd", "Auto-restart loop for crash recovery"],
-            ["agents/", "Outlook, Calendar, CRM, and Triage agents"],
-            ["routers/", "FastAPI route handlers (outlook, teams, crm, skills)"],
+            ["agents/", "Outlook, Calendar, and Triage agents"],
+            ["routers/", "FastAPI route handlers (outlook, teams, skills)"],
             ["static/", "Frontend: index.html, app.js, style.css"],
             ["docs/", "Architecture diagrams and documentation"],
           ],

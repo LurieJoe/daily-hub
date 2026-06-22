@@ -10,15 +10,15 @@ A personal desktop command center that unifies **Outlook inbox**, **Teams chat**
 
 ```powershell
 # Clone the repo and run setup
-git clone https://github.com/jolurie_microsoft/agent-hub.git
-cd agent-hub
+git clone https://github.com/jolurie_microsoft/daily-hub.git
+cd daily-hub
 setup.cmd
 ```
 
 Or manually:
 
 ```powershell
-cd agent-hub
+cd daily-hub
 python -m pip install -r requirements.txt
 copy .env.example .env
 python main.py
@@ -35,13 +35,12 @@ Open **http://localhost:5050** — that's it.
 ### Optional Add-ons
 
 - **Copilot CLI Skills** — click **+ Add Tile** to discover and install any Copilot CLI skills from your local machine (e.g., Blog Reviewer, Insight Report Reviewer, Deck Reviewer)
-- **CRM** — requires Dynamics 365 access and a one-time `az login`. Add via **+ Add Tile** if you have CRM credentials
 
 ### Auto-Start on Login
 
-A VBS launcher (`start-agent-hub.vbs`) and a Windows Startup shortcut (`Daily Hub.lnk`) are already configured. The server starts automatically when you sign in to Windows — no manual steps needed.
+A VBS launcher (`start-daily-hub.vbs`) and a Windows Startup shortcut (`Daily Hub.lnk`) are already configured. The server starts automatically when you sign in to Windows — no manual steps needed.
 
-If the server was left running from a previous session, `main.py` automatically kills the stale process on port 5050 before starting. Startup errors are logged to `agent-hub.log`.
+If the server was left running from a previous session, `main.py` automatically kills the stale process on port 5050 before starting. Startup errors are logged to `daily-hub.log`.
 
 ---
 
@@ -100,14 +99,6 @@ If the server was left running from a previous session, `main.py` automatically 
 - **Session cleanup** — ephemeral triage subprocess sessions are automatically cleaned from `~/.copilot/session-state/` to prevent session resume conflicts
 - Stats tracked: total calls, suggestions generated, accepted, dismissed
 
-### 📋 CRM Request Queue *(optional — requires Dynamics 365 access)*
-- Add via **+ Add Tile** button if you have CRM credentials
-- **Intune CxE customer requests** from Dynamics 365
-- Polls every 30 minutes
-- Shows active requests with status and details
-- Click any request for full detail view
-- **Flicker-free refresh** — only shows "Loading..." on initial load, not on every refresh
-
 ### 📅 Today — Daily Command Center
 - **On-demand daily digest** — WorkIQ-style summary of your day (click ↻ to load)
 - **Parallel AI with smart concurrency** — AI tasks run in parallel (5 workers) with 90-second timeout and graceful fallback on failure
@@ -161,14 +152,6 @@ If the server was left running from a previous session, `main.py` automatically 
 |-------|------------|-------|
 | **Outlook** | COM automation (local Outlook app) | None — just have Outlook running |
 | **Teams** | agency.exe MCP proxy (uses existing auth) | None — agency.exe handles auth automatically |
-| **CRM** *(optional)* | Azure CLI token | Run `az login` once |
-
-```powershell
-# One-time CRM setup
-az login
-```
-
-The Azure CLI token is cached and refreshed automatically.
 
 ---
 
@@ -186,15 +169,15 @@ The Azure CLI token is cached and refreshed automatically.
        │  REST API / SSE     │       │          │
 ┌──────▼───────▼──────▼──────▼───────▼──────────▼──────────┐
 │            FastAPI (localhost:5050)                        │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────────┐ │
-│  │ Outlook  │ │  Teams   │ │   CRM    │ │   Triage     │ │
-│  │  Agent   │ │  Proxy   │ │  Agent   │ │   Engine     │ │
-│  │  (COM)   │ │(agency)  │ │(Dynamics)│ │(Copilot CLI) │ │
-│  └────┬─────┘ └────┬─────┘ └────┬─────┘ └──────┬───────┘ │
-│       │ pywin32     │ HTTP/9100  │ Azure CLI    │ subproc  │
-└───────┼─────────────┼────────────┼──────────────┼─────────┘
-        ▼             ▼            ▼              ▼
-  Desktop Outlook  agency.exe   Dynamics 365  Copilot CLI
+│  ┌──────────┐ ┌──────────┐ ┌──────────────┐              │
+│  │ Outlook  │ │  Teams   │ │   Triage     │              │
+│  │  Agent   │ │  Proxy   │ │   Engine     │              │
+│  │  (COM)   │ │(agency)  │ │(Copilot CLI) │              │
+│  └────┬─────┘ └────┬─────┘ └──────┬───────┘              │
+│       │ pywin32     │ HTTP/9100   │ subproc              │
+└───────┼─────────────┼─────────────┼─────────────────────┘
+        ▼             ▼             ▼
+  Desktop Outlook  agency.exe   Copilot CLI
                    (MCP Teams)
 ```
 
@@ -206,7 +189,6 @@ The Azure CLI token is cached and refreshed automatically.
 |---------|------------|-------------|
 | **Outlook** | 60s | Unread inbox + Deleted Items meeting requests via COM. Send, reply, delete, move. Meeting handling with optional response sending. @mention detection. |
 | **Teams** | 15s | Chat list and messages via agency.exe MCP proxy on port 9100. Send messages, AI compose, hide chats. Server-side caching, auto-recovery, proactive recycling. |
-| **CRM** | 30min | *(Optional)* Active Intune CxE requests from Dynamics 365. Add via + Add Tile. |
 | **Triage** | Per poll | AI-powered email triage via Copilot CLI. Learns from user actions. OOF-aware. |
 | **Today** | On-demand | Daily command center with parallel AI: conflicts, schedule, action emails, meeting prep, priorities. |
 
@@ -217,7 +199,7 @@ The Azure CLI token is cached and refreshed automatically.
 ### Auth
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/auth/status` | Auth status (Outlook COM, CRM Azure CLI) |
+| GET | `/auth/status` | Auth status (Outlook COM, Teams) |
 
 ### Outlook
 | Method | Path | Description |
@@ -249,11 +231,6 @@ The Azure CLI token is cached and refreshed automatically.
 | POST | `/api/teams/send-by-name` | Send message by display name |
 | GET | `/api/teams/contacts` | Get cached contacts list |
 
-### CRM
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/api/crm/requests` | List Intune CxE requests (supports `?top=`) |
-
 ### Skills
 | Method | Path | Description |
 |--------|------|-------------|
@@ -277,10 +254,8 @@ All settings are in `.env` (defaults work out of the box):
 
 ```env
 OUTLOOK_POLL_INTERVAL=60   # seconds between inbox polls
-CRM_POLL_INTERVAL=1800     # seconds between CRM polls (30 minutes)
 HOST=127.0.0.1             # server bind address
 PORT=5050                  # server port
-CRM_BASE_URL=https://m365crm.crm.dynamics.com  # Dynamics 365 org URL
 ```
 
 ---
@@ -288,10 +263,10 @@ CRM_BASE_URL=https://m365crm.crm.dynamics.com  # Dynamics 365 org URL
 ## Project Structure
 
 ```
-agent-hub/
+daily-hub/
 ├── main.py                  # FastAPI app, agent lifecycle, SSE, auto-port-cleanup
 ├── config.py                # Settings from .env
-├── start-agent-hub.vbs      # Windows auto-start launcher (logs to agent-hub.log)
+├── start-daily-hub.vbs      # Windows auto-start launcher (logs to daily-hub.log)
 ├── start-loop.cmd           # Auto-restart loop — relaunches server on crash
 ├── requirements.txt         # Python dependencies
 ├── .env                     # Environment config
@@ -301,17 +276,15 @@ agent-hub/
 │   ├── base.py              # Base agent class, SSE pub/sub
 │   ├── outlook_agent.py     # Outlook COM polling and actions
 │   ├── calendar_agent.py    # Calendar conflicts, next workday calc, tentative filtering
-│   ├── crm_agent.py         # Dynamics 365 CRM polling
 │   ├── triage_engine.py     # AI triage via Copilot CLI subprocess
 │   └── ai_cache.py          # In-memory caching for AI responses
 │
 ├── auth/
-│   └── msal_auth.py         # Azure CLI token wrapper
+│   └── msal_auth.py         # Teams device-code token wrapper
 │
 ├── routers/
 │   ├── auth_router.py       # /auth/status
 │   ├── outlook_router.py    # /api/outlook/* — inbox, send, reply, meetings, today, triage
-│   ├── crm_router.py        # /api/crm/* — CRM request queue
 │   ├── teams_router.py      # /api/teams/* — Teams chat via agency.exe MCP proxy
 │   └── skills_router.py     # /api/skills/* — Copilot CLI skill launcher
 │
@@ -355,6 +328,5 @@ Teams chat works through **agency.exe**, a local MCP (Model Context Protocol) se
 
 - **Python 3.10+**
 - **Microsoft Outlook** desktop app (must be running)
-- **Azure CLI** (`az login`) for CRM access *(optional — only needed if you add the CRM tile)*
 - **agency.exe** for Teams chat (installed via GitHub Copilot CLI)
 - **GitHub Copilot CLI** for AI triage and skill tiles (optional but recommended)

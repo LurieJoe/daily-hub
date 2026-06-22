@@ -60,7 +60,7 @@ if "%ERRORS%"=="1" (
 echo [5/5] Configuring environment...
 if not exist ".env" (
     copy ".env.example" ".env" >nul
-    echo  Created .env from template. Edit it to set your CRM_BASE_URL if needed.
+    echo  Created .env from template. Edit it to adjust polling intervals or port if needed.
 ) else (
     echo  OK: .env already exists
 )
@@ -78,7 +78,7 @@ if "%ERRORS%"=="1" (
 )
 
 echo  To start Daily Hub:
-echo    - Double-click start-agent-hub.vbs  (runs hidden with auto-restart)
+echo    - Double-click start-daily-hub.vbs  (runs hidden with auto-restart)
 echo    - Or run: python main.py            (runs in this terminal)
 echo.
 echo  Then open http://localhost:5050 in your browser.
@@ -88,7 +88,7 @@ echo.
 set /p STARTUP="Add Daily Hub to Windows Startup so it runs on login? (Y/N): "
 if /i "%STARTUP%"=="Y" (
     set "STARTUP_DIR=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
-    set "VBS_PATH=%~dp0start-agent-hub.vbs"
+    set "VBS_PATH=%~dp0start-daily-hub.vbs"
 
     :: Create a shortcut in the Startup folder via temp VBS
     > "%TEMP%\create-shortcut.vbs" (

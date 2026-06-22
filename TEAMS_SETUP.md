@@ -24,7 +24,7 @@ Follow these steps to create an Azure app so Daily Hub can read and respond to y
 1. Click the **+ New registration** button at the top
 2. You'll see a form. Fill it out:
 
-   **Name:** `Agent Hub Teams Monitor`
+   **Name:** `Daily Hub Teams Monitor`
    
    **Who can use this?** Select: **Accounts in this organizational directory only**
    
@@ -79,7 +79,7 @@ You'll see a page with your new app's details.
 2. If you see yellow warning triangles that say **"Not granted for..."**:
    - Click **Grant admin consent for [Your Company]** button
    - If you don't have that button, contact your IT admin and share:
-     - App name: **Agent Hub Teams Monitor**
+     - App name: **Daily Hub Teams Monitor**
      - App ID: **[the ID you copied]**
      - Permissions needed: **Chat.Read, Chat.ReadWrite**
      - Why: "Personal desktop app to monitor and triage Teams messages"

@@ -3,7 +3,7 @@ const fs = require("fs");
 
 const path = require("path");
 
-const OUTPUT = path.join(__dirname, "Agent-Hub-Pitch-Deck.pptx");
+const OUTPUT = path.join(__dirname, "Daily Hub Pitch Deck.pptx");
 
 let pres = new pptxgen();
 pres.layout = "LAYOUT_16x9";
@@ -47,7 +47,7 @@ s1.addText("Your Personal Desktop Command Center", {
   fontSize: 22, fontFace: FONT_B, color: C.accent, margin: 0,
 });
 // Subtitle
-s1.addText("Outlook  •  Teams  •  CRM  •  AI Triage  •  Daily Briefing  •  Skills", {
+s1.addText("Outlook  •  Teams  •  AI Triage  •  Daily Briefing  •  Skills", {
   x: 0.8, y: 3.3, w: 8.4, h: 0.6,
   fontSize: 14, fontFace: FONT_B, color: C.muted, margin: 0,
 });
@@ -60,7 +60,7 @@ s1.addText("Joe Lurie  |  UEM CxE  |  Microsoft  |  May 2026", {
 s1.addShape(pres.shapes.RECTANGLE, {
   x: 0.8, y: 2.2, w: 2.5, h: 0.06, fill: { color: C.accent },
 });
-s1.addNotes("Welcome everyone. Today I want to show you Daily Hub — a personal desktop command center I built to unify my daily workflow. It brings together Outlook, Teams, CRM, AI-powered email triage, and a daily briefing into one browser-based dashboard running locally on my machine. No cloud deployment, no Azure App Registration, just a FastAPI server on localhost.");
+s1.addNotes("Welcome everyone. Today I want to show you Daily Hub — a personal desktop command center I built to unify my daily workflow. It brings together Outlook, Teams, AI-powered email triage, and a daily briefing into one browser-based dashboard running locally on my machine. No cloud deployment, no Azure App Registration, just a FastAPI server on localhost.");
 
 // ═══════════════════════════════════════════════════
 // SLIDE 2 — The Problem
@@ -74,9 +74,9 @@ s2.addText("The Problem", {
 
 // Pain point cards
 const problems = [
-  { icon: "📧", title: "Context Switching", desc: "Alt-Tab between Outlook, Teams, CRM, and browser 100+ times/day" },
-  { icon: "⏱️", title: "Morning Ramp-Up", desc: "30+ minutes to review inbox, calendar, Teams, and CRM before being productive" },
-  { icon: "🔕", title: "Missed Signals", desc: "Important emails buried under newsletters; urgent CRM requests lost in queues" },
+  { icon: "📧", title: "Context Switching", desc: "Alt-Tab between Outlook, Teams, and browser 100+ times/day" },
+  { icon: "⏱️", title: "Morning Ramp-Up", desc: "30+ minutes to review inbox, calendar, and Teams before being productive" },
+  { icon: "🔕", title: "Missed Signals", desc: "Important emails buried under newsletters and noise" },
   { icon: "🤖", title: "Repetitive Triage", desc: "Manually deciding delete/reply/file on hundreds of emails daily" },
 ];
 
@@ -108,7 +108,7 @@ problems.forEach((p, i) => {
   });
 });
 
-s2.addNotes("Every day, I Alt-Tab between Outlook, Teams, CRM, and the browser over a hundred times. My morning routine is 30 minutes just to get oriented — checking inbox, reviewing calendar conflicts, scanning CRM requests. Important emails get buried under newsletters, and I do the same triage decisions on repeat. Daily Hub eliminates all of this.");
+s2.addNotes("Every day, I Alt-Tab between Outlook, Teams, and the browser over a hundred times. My morning routine is 30 minutes just to get oriented — checking inbox, reviewing calendar conflicts, and scanning Teams. Important emails get buried under newsletters, and I do the same triage decisions on repeat. Daily Hub eliminates all of this.");
 
 // ═══════════════════════════════════════════════════
 // SLIDE 3 — The Solution
@@ -144,7 +144,7 @@ s3.addText("[Screenshot: Daily Hub Dashboard]", {
   fontSize: 12, fontFace: FONT_B, color: C.muted, align: "center", valign: "middle", margin: 0,
 });
 
-s3.addNotes("Daily Hub is a single browser tab that shows everything — inbox, calendar, Teams, CRM, AI triage suggestions, and a daily briefing. It runs locally as a FastAPI server on port 5050. No cloud deployment, no App Registration. It auto-starts on Windows login and auto-restarts on crash. The AI learns from your triage decisions over time.");
+s3.addNotes("Daily Hub is a single browser tab that shows everything — inbox, calendar, Teams, AI triage suggestions, and a daily briefing. It runs locally as a FastAPI server on port 5050. No cloud deployment, no App Registration. It auto-starts on Windows login and auto-restarts on crash. The AI learns from your triage decisions over time.");
 
 // ═══════════════════════════════════════════════════
 // SLIDE 4 — Dashboard Demo
@@ -164,7 +164,7 @@ s4.addText("[Screenshot: Full Daily Hub dashboard with all tiles visible]", {
   x: 0.5, y: 2.8, w: 9.0, h: 0.8,
   fontSize: 14, fontFace: FONT_B, color: C.muted, align: "center", valign: "middle", margin: 0,
 });
-s4.addNotes("Here's the full dashboard. You can see the tiles — Outlook inbox on the left with unread counts, Teams chat in the center, CRM request queue, and the Today command center. Each tile can be resized and repositioned via drag-and-drop. There are two workspaces: Dashboard for daily workflow, and Skills for launching Copilot CLI tools.");
+s4.addNotes("Here's the full dashboard. You can see the tiles — Outlook inbox on the left with unread counts, Teams chat in the center, and the Today command center. Each tile can be resized and repositioned via drag-and-drop. There are two workspaces: Dashboard for daily workflow, and Skills for launching Copilot CLI tools.");
 
 // ═══════════════════════════════════════════════════
 // SLIDE 5 — Key Features Deep Dive (Outlook + Teams)
@@ -325,7 +325,7 @@ techs.forEach((t, i) => {
   });
 });
 
-s7.addNotes("The architecture is a simple three-tier design. The browser talks to a FastAPI backend on localhost:5050. FastAPI routes requests to the appropriate backend — COM automation for Outlook, agency.exe MCP server for Teams, Azure CLI tokens for CRM, and Copilot CLI subprocesses for AI tasks. Everything runs locally. The Excalidraw diagram in the docs folder shows the full flow. Note the tech stack at the bottom — no heavy frameworks, just focused libraries.");
+s7.addNotes("The architecture is a simple three-tier design. The browser talks to a FastAPI backend on localhost:5050. FastAPI routes requests to the appropriate backend — COM automation for Outlook, agency.exe MCP server for Teams, and Copilot CLI subprocesses for AI tasks. Everything runs locally. The Excalidraw diagram in the docs folder shows the full flow. Note the tech stack at the bottom — no heavy frameworks, just focused libraries.");
 
 // ═══════════════════════════════════════════════════
 // SLIDE 8 — Teams Compose Flow
@@ -466,7 +466,7 @@ s11.addText("Questions & Demo", {
   x: 0.8, y: 2.9, w: 8.4, h: 0.8,
   fontSize: 24, fontFace: FONT_B, color: C.accent, align: "center", margin: 0,
 });
-s11.addText("localhost:5050  |  github.com/jolurie_microsoft/agent-hub", {
+s11.addText("localhost:5050  |  github.com/jolurie_microsoft/daily-hub", {
   x: 0.8, y: 4.2, w: 8.4, h: 0.5,
   fontSize: 12, fontFace: FONT_B, color: C.muted, align: "center", margin: 0,
 });

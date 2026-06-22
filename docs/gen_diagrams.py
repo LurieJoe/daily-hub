@@ -60,7 +60,7 @@ def arch_diagram():
     txt(60, 105, 300, 35, "\U0001f5a5\ufe0f Browser Dashboard", 16, align="left", valign="top")
 
     tiles = [
-        "\U0001f4e7 Outlook\nInbox", "\U0001f4ac Teams\nChat", "\U0001f4cb CRM\nRequests",
+        "\U0001f4e7 Outlook\nInbox", "\U0001f4ac Teams\nChat",
         "\U0001f4c5 Today\nCommand Center", "\u26a1 Skills\nLauncher", "\U0001f916 AI\nTriage",
     ]
     tile_ids = []
@@ -77,7 +77,7 @@ def arch_diagram():
     txt(60, 325, 400, 35, "\u2699\ufe0f FastAPI Server (localhost:5050)", 16, align="left", valign="top")
 
     routers = [
-        "outlook_router\n(COM bridge)", "teams_router\n(MCP proxy)", "crm_router\n(Azure CLI)",
+        "outlook_router\n(COM bridge)", "teams_router\n(MCP proxy)",
         "outlook_router\n(/today endpoint)", "skills_router\n(terminal launch)", "triage_engine\n(Copilot CLI)",
     ]
     router_ids = []
@@ -93,7 +93,6 @@ def arch_diagram():
     backends = [
         ("Desktop Outlook\n(pywin32 COM)", "#e67700", "#fff3bf"),
         ("agency.exe\n(MCP HTTP :9100)", "#e67700", "#fff3bf"),
-        ("Dynamics 365\n(REST API)", "#e67700", "#fff3bf"),
         ("Calendar Agent\n(COM + AI)", "#5C2D91", "#E8DAEF"),
         ("Windows Terminal\n(subprocess)", "#495057", "#dee2e6"),
         ("GitHub Copilot CLI\n(subprocess)", "#5C2D91", "#E8DAEF"),
@@ -108,7 +107,7 @@ def arch_diagram():
         backend_ids.append(bid)
 
     # Arrows
-    for idx in range(6):
+    for idx in range(5):
         cx = 170 + idx * 210
         arrow(cx, 220, cx, 360, "#495057", tile_ids[idx], router_ids[idx])
         arrow(cx, 440, cx, 560, "#495057", router_ids[idx], backend_ids[idx])

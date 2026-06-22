@@ -1,15 +1,36 @@
 /* Daily Hub — Frontend Logic */
 
+// One-time migration: rename legacy `agent-hub-*` localStorage keys to `daily-hub-*`,
+// preserving the user's saved layouts, themes, and hidden items across the rename.
+(function migrateLegacyKeys() {
+    try {
+        if (localStorage.getItem('daily-hub-migrated')) return;
+        const legacy = [];
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith('agent-hub-')) legacy.push(k);
+        }
+        legacy.forEach(k => {
+            const newKey = 'daily-hub-' + k.slice('agent-hub-'.length);
+            if (localStorage.getItem(newKey) === null) {
+                localStorage.setItem(newKey, localStorage.getItem(k));
+            }
+            localStorage.removeItem(k);
+        });
+        localStorage.setItem('daily-hub-migrated', '1');
+    } catch (e) {
+        console.warn('localStorage key migration failed:', e);
+    }
+})();
+
 // ─── Auth ─────────────────────────────────────────────────
 async function checkAuth() {
     try {
         const resp = await fetch('/auth/status');
-        const data = await resp.json();
+        await resp.json();
         const statusEl = document.getElementById('auth-status');
         const btnEl = document.getElementById('auth-btn');
-        statusEl.textContent = data.crm_authenticated
-            ? `● ${data.az_user || 'Connected'}`
-            : '● Outlook only (CRM: run az login)';
+        statusEl.textContent = '● Connected';
         statusEl.classList.add('text-green-300');
         btnEl.classList.add('hidden');
         loadAllData();
@@ -19,7 +40,7 @@ async function checkAuth() {
     }
 }
 
-// Auth handled by Azure CLI — no browser login needed
+// Auth handled via Outlook COM and Teams device code — no browser login needed
 
 // ─── Outlook ──────────────────────────────────────────────
 
@@ -725,23 +746,23 @@ async function launchCopilotCLI() {
 }
 
 function _getHiddenSessions() {
-    try { return JSON.parse(localStorage.getItem('agent-hub-hidden-sessions') || '[]'); } catch { return []; }
+    try { return JSON.parse(localStorage.getItem('daily-hub-hidden-sessions') || '[]'); } catch { return []; }
 }
 function hideSession(sessionId) {
     const hidden = _getHiddenSessions();
     if (!hidden.includes(sessionId)) hidden.push(sessionId);
-    localStorage.setItem('agent-hub-hidden-sessions', JSON.stringify(hidden));
+    localStorage.setItem('daily-hub-hidden-sessions', JSON.stringify(hidden));
     launchCopilotCLI();  // refresh the list
 }
 function unhideSession(sessionId) {
     let hidden = _getHiddenSessions();
     hidden = hidden.filter(id => id !== sessionId);
-    localStorage.setItem('agent-hub-hidden-sessions', JSON.stringify(hidden));
+    localStorage.setItem('daily-hub-hidden-sessions', JSON.stringify(hidden));
     showHiddenSessionsModal();  // refresh manage modal
     launchCopilotCLI();  // refresh main list behind modal
 }
 function unhideAllSessions() {
-    localStorage.removeItem('agent-hub-hidden-sessions');
+    localStorage.removeItem('daily-hub-hidden-sessions');
     closeModal('hidden-sessions-modal');
     launchCopilotCLI();
 }
@@ -823,61 +844,6 @@ async function launchSkill(skill, filePath, context) {
     } catch (e) {
         showToast(`Error launching skill: ${e.message}`);
     }
-}
-
-function openCrmRecord(idx) {
-    const r = window._crmRequests[idx];
-    if (!r) return;
-    const modal = document.getElementById('crm-detail-modal');
-    const content = document.getElementById('crm-detail-body');
-
-    const displayTitle = (r.title || '').replace(/^CxE Security\s*[-–—]\s*Customer Assistance\s*[-–—]?\s*/i, '').trim() || r.title;
-
-    content.innerHTML = `
-        <div style="border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:12px;margin-bottom:12px">
-            <div style="font-size:1.1rem;font-weight:600;margin-bottom:8px">${escHtml(displayTitle)}</div>
-            <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
-                ${r.region ? `<span style="background:rgba(96,165,250,0.15);color:#60a5fa;padding:2px 8px;border-radius:4px;font-size:0.8rem;font-weight:500">🌐 ${escHtml(r.region)}</span>` : ''}
-                ${r.status ? `<span style="background:rgba(0,120,212,0.15);color:#60a5fa;padding:2px 8px;border-radius:4px;font-size:0.8rem">${escHtml(r.status)}</span>` : ''}
-                ${r.request_type ? `<span style="background:rgba(147,51,234,0.15);color:#c084fc;padding:2px 8px;border-radius:4px;font-size:0.8rem">${escHtml(r.request_type)}</span>` : ''}
-            </div>
-        </div>
-        <div style="display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:0.85rem;margin-bottom:16px">
-            <span style="color:#888">Customer</span><span>${escHtml(r.customer || 'N/A')}</span>
-            <span style="color:#888">Requestor</span><span>${escHtml(r.requestor || 'N/A')}</span>
-            <span style="color:#888">Region</span><span>${escHtml(r.region || 'N/A')}</span>
-            <span style="color:#888">Created</span><span>${formatTime(r.created)}</span>
-            ${r.license_type ? `<span style="color:#888">License</span><span>${escHtml(r.license_type)}</span>` : ''}
-            ${r.deploy_intent ? `<span style="color:#888">Deploy Intent</span><span>${escHtml(r.deploy_intent)}</span>` : ''}
-        </div>
-        ${r.description ? `<div style="border-top:1px solid rgba(255,255,255,0.1);padding-top:12px;margin-bottom:16px;flex:1;min-height:0;display:flex;flex-direction:column">
-            <div style="color:#888;font-size:0.8rem;margin-bottom:4px;flex-shrink:0">Objective</div>
-            <div style="font-size:0.85rem;color:#ccc;line-height:1.5;overflow-y:auto;flex:1;min-height:60px;max-height:40vh;padding-right:4px">${escHtml(r.description)}</div>
-        </div>` : ''}
-        <div style="display:flex;gap:8px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.1);flex-shrink:0">
-            ${r.url ? `<button onclick="window.open('${escHtml(r.url)}', '_blank')" class="btn-sm btn-primary">🔗 Open in CRM</button>` : ''}
-            <button onclick="closeModal('crm-detail-modal'); analyzeCrmRequest(${idx})" class="btn-sm" style="background:rgba(147,51,234,0.2);color:#c084fc">🔍 Analyze</button>
-        </div>
-    `;
-    modal.classList.remove('hidden');
-}
-
-function analyzeCrmRequest(idx) {
-    const r = window._crmRequests[idx];
-    if (!r) return;
-    const context = [
-        `Customer: ${r.customer || 'N/A'}`,
-        `Title: ${r.title || 'N/A'}`,
-        `Status: ${r.status || 'N/A'}`,
-        `Region: ${r.region || 'N/A'}`,
-        `Requestor: ${r.requestor || 'N/A'}`,
-        `Request Type: ${r.request_type || 'N/A'}`,
-        `License Type: ${r.license_type || 'N/A'}`,
-        `Deploy Intent: ${r.deploy_intent || 'N/A'}`,
-        `Description: ${r.description || 'N/A'}`,
-        `URL: ${r.url || 'N/A'}`,
-    ].join('\n');
-    launchSkill('intune-cxe-request-analyzer', '', context);
 }
 
 // ─── Teams ─────────────────────────────────────────────────
@@ -964,23 +930,23 @@ async function refreshTeams(force) {
 }
 
 function _getHiddenChats() {
-    try { return JSON.parse(localStorage.getItem('agent-hub-hidden-chats') || '[]'); } catch { return []; }
+    try { return JSON.parse(localStorage.getItem('daily-hub-hidden-chats') || '[]'); } catch { return []; }
 }
 function hideTeamsChat(chatId) {
     const hidden = _getHiddenChats();
     if (!hidden.includes(chatId)) hidden.push(chatId);
-    localStorage.setItem('agent-hub-hidden-chats', JSON.stringify(hidden));
+    localStorage.setItem('daily-hub-hidden-chats', JSON.stringify(hidden));
     _teamsLastJson = '';          // force re-render on next fetch
     refreshTeams(true);
 }
 function unhideAllTeamsChats() {
-    localStorage.removeItem('agent-hub-hidden-chats');
+    localStorage.removeItem('daily-hub-hidden-chats');
     _teamsLastJson = '';          // force re-render on next fetch
     refreshTeams(true);
 }
 function unhideTeamsChat(chatId) {
     const hidden = _getHiddenChats().filter(id => id !== chatId);
-    localStorage.setItem('agent-hub-hidden-chats', JSON.stringify(hidden));
+    localStorage.setItem('daily-hub-hidden-chats', JSON.stringify(hidden));
     _teamsLastJson = '';
     refreshTeams(true);
     showHiddenChatsModal();       // refresh the modal list
@@ -1276,115 +1242,6 @@ async function confirmTeamsSend() {
     }
 }
 
-// ─── CRM ──────────────────────────────────────────────────
-async function refreshCRM() {
-    const list = document.getElementById('crm-list');
-    if (!list) return;  // CRM tile not present
-    // Only show loading placeholder if tile is empty (avoid flicker on re-poll)
-    if (!list.children.length || list.querySelector('.tile-placeholder')) {
-        list.innerHTML = '<p class="tile-placeholder" style="animation:pulse 1.5s infinite">Loading...</p>';
-    }
-    try {
-        const resp = await fetch('/api/crm/requests?top=50');
-        if (resp.status === 401) { list.innerHTML = '<p class="tile-placeholder">Sign in required</p>'; return; }
-        const data = await resp.json();
-        if (data.error) {
-            list.innerHTML = `<div style="padding:20px 16px;text-align:center">
-                <p style="color:#facc15;font-size:0.85rem;margin-bottom:8px">⚠ ${escHtml(data.error)}</p>
-            </div>`;
-            return;
-        }
-        renderCRM(data.requests);
-    } catch (e) {
-        // Only show error if tile has no real content yet (first load)
-        if (!list.children.length || list.querySelector('.tile-placeholder')) {
-            list.innerHTML = `<p style="color:#f87171;font-size:0.85rem;padding:16px">Error: ${e.message}</p>`;
-        }
-    }
-}
-
-function renderCRM(requests) {
-    const list = document.getElementById('crm-list');
-    const badge = document.getElementById('crm-badge');
-
-    // Store all requests for filtering
-    window._crmAllRequests = requests;
-
-    if (requests.length > 0) {
-        badge.textContent = requests.length;
-        badge.classList.remove('hidden');
-    } else {
-        badge.classList.add('hidden');
-    }
-
-    // Build filter chips from available regions
-    _buildCrmFilters(requests);
-
-    // Apply current filter
-    const activeFilter = document.querySelector('.crm-filter-chip.active');
-    const filter = activeFilter ? activeFilter.dataset.filter : 'all';
-    _renderCrmFiltered(filter);
-}
-
-function _buildCrmFilters(requests) {
-    const container = document.getElementById('crm-filters');
-    if (!container) return;
-    const regions = [...new Set(requests.map(r => r.region).filter(Boolean))].sort();
-
-    container.innerHTML = `
-        <span style="font-size:0.7rem;color:#888">Filter:</span>
-        <button class="crm-filter-chip active" data-filter="all" onclick="filterCRM('all')">All (${requests.length})</button>
-        ${regions.map(reg => {
-            const count = requests.filter(r => r.region === reg).length;
-            return `<button class="crm-filter-chip" data-filter="region:${reg}" onclick="filterCRM('region:${escHtml(reg)}')">${escHtml(reg)} (${count})</button>`;
-        }).join('')}
-    `;
-}
-
-function filterCRM(filter) {
-    // Update active chip
-    document.querySelectorAll('.crm-filter-chip').forEach(c => c.classList.remove('active'));
-    const chip = document.querySelector(`.crm-filter-chip[data-filter="${filter}"]`);
-    if (chip) chip.classList.add('active');
-    _renderCrmFiltered(filter);
-}
-
-function _renderCrmFiltered(filter) {
-    const list = document.getElementById('crm-list');
-    let requests = window._crmAllRequests || [];
-
-    if (filter && filter !== 'all') {
-        const [type, value] = filter.split(':');
-        if (type === 'region') requests = requests.filter(r => r.region === value);
-    }
-
-    if (!requests.length) {
-        list.innerHTML = '<p class="tile-placeholder">No matching requests</p>';
-        return;
-    }
-
-    // Update stored requests so click handlers use filtered indices
-    window._crmRequests = requests;
-
-    list.innerHTML = requests.map((r, idx) => {
-        const regionTag = r.region ? `(${r.region})` : '';
-        const customerLabel = [regionTag, r.customer].filter(Boolean).join(' ');
-        const displayTitle = (r.title || '').replace(/^CxE Security\s*[-–—]\s*Customer Assistance\s*[-–—]?\s*/i, '').trim() || r.title;
-        return `
-            <div class="crm-item" onclick="openCrmRecord(${idx})" style="cursor:pointer">
-                <div class="flex justify-between items-start">
-                    <div class="crm-title" style="flex:1">${escHtml(displayTitle)}</div>
-                    ${r.status ? `<span class="crm-status" style="background:rgba(0,120,212,0.15);color:#60a5fa;margin-left:8px;white-space:nowrap">${escHtml(r.status)}</span>` : ''}
-                </div>
-                ${customerLabel ? `<div class="crm-customer" style="color:#60a5fa;font-size:0.8rem;margin-top:2px">👤 ${escHtml(customerLabel)}</div>` : ''}
-                <div style="display:flex;gap:8px;margin-top:3px;flex-wrap:wrap;align-items:center">
-                    <span class="crm-ticket">${formatTime(r.created)}</span>
-                </div>
-            </div>
-        `;
-    }).join('');
-}
-
 // ─── SSE (Server-Sent Events) ─────────────────────────────
 let eventSource = null;
 
@@ -1402,7 +1259,6 @@ function connectSSE() {
         }
         // Always silently refresh the relevant panel
         if (data.agent === 'outlook') refreshOutlook();
-        else if (data.agent === 'crm') refreshCRM();
     });
 
     eventSource.addEventListener('error', (e) => {
@@ -1423,7 +1279,7 @@ function connectSSE() {
         setInterval(refreshAgentStatus, 30000);
 
         // Auto-refresh tiles every 60s as a fallback (SSE handles real-time)
-        setInterval(() => { refreshOutlook(); refreshCRM(); }, 60000);
+        setInterval(() => { refreshOutlook(); }, 60000);
 
         // Teams sync every 60s (SSE covers real-time updates)
         setInterval(refreshTeams, 60000);
@@ -1450,7 +1306,6 @@ async function refreshAgentStatus() {
                 if (agent.last_poll && agent.last_poll !== window[pollKey]) {
                     window[pollKey] = agent.last_poll;
                     if (agent.name === 'outlook') refreshOutlook();
-                    else if (agent.name === 'crm') refreshCRM();
                 }
             } else if (agent.last_error) {
                 dot.className = 'status-dot bg-red-400';
@@ -1468,7 +1323,6 @@ async function refreshAgentStatus() {
 function loadAllData() {
     refreshOutlook();
     refreshTeams();
-    refreshCRM();
     refreshAiStats();
 }
 
@@ -1559,8 +1413,8 @@ function _writeMailFrame(bodyContent, contentType) {
 }
 
 // ─── Workspace Switcher ──────────────────────────────────
-const WS_KEY = 'agent-hub-workspace';
-const WS_ASSIGN_KEY = 'agent-hub-ws-assign';
+const WS_KEY = 'daily-hub-workspace';
+const WS_ASSIGN_KEY = 'daily-hub-ws-assign';
 let _currentWorkspace = localStorage.getItem(WS_KEY) || 'dashboard';
 let _wsSwitching = false;  // suppress layout saves during workspace transitions
 
@@ -1739,9 +1593,9 @@ function _showWsDropdown(gridItem, anchorBtn) {
 
 // ─── GridStack ────────────────────────────────────────────
 let grid = null;
-const LAYOUT_KEY_PREFIX = 'agent-hub-layout-v6-';
-const ADDED_SKILLS_KEY = 'agent-hub-added-skills';
-const REMOVED_TILES_KEY = 'agent-hub-removed-tiles';
+const LAYOUT_KEY_PREFIX = 'daily-hub-layout-v6-';
+const ADDED_SKILLS_KEY = 'daily-hub-added-skills';
+const REMOVED_TILES_KEY = 'daily-hub-removed-tiles';
 
 function _wsLayoutKey(ws) { return LAYOUT_KEY_PREFIX + (ws || _currentWorkspace); }
 
@@ -1755,16 +1609,6 @@ function initGrid() {
         float: true,
         resizable: { handles: 'se,sw,e,w,s' },
     }, '#tile-grid');
-
-    // First-run: hide CRM tile for new installs (no saved layout = new user)
-    const FIRST_RUN_KEY = 'agent-hub-initialized';
-    if (!localStorage.getItem(FIRST_RUN_KEY)) {
-        localStorage.setItem(FIRST_RUN_KEY, '1');
-        const defaultHidden = ['crm'];
-        const existing = JSON.parse(localStorage.getItem(REMOVED_TILES_KEY) || '[]');
-        const merged = [...new Set([...existing, ...defaultHidden])];
-        localStorage.setItem(REMOVED_TILES_KEY, JSON.stringify(merged));
-    }
 
     // Remove hardcoded tiles the user previously deleted
     const removedTiles = JSON.parse(localStorage.getItem(REMOVED_TILES_KEY) || '[]');
@@ -1816,7 +1660,7 @@ function resetLayout() {
     localStorage.removeItem(WS_ASSIGN_KEY);
     localStorage.removeItem(WS_KEY);
     // Clean up old single-layout key if present
-    localStorage.removeItem('agent-hub-layout-v5');
+    localStorage.removeItem('daily-hub-layout-v5');
     location.reload();
 }
 
@@ -1843,7 +1687,6 @@ async function addAgent() {
 const HARDCODED_TILES = {
     'outlook': 'Outlook Inbox',
     'teams': 'Teams',
-    'crm': 'CRM Requests',
     'today': 'Today'
 };
 
@@ -2120,7 +1963,7 @@ function addCloseButtons() {
     });
 }
 
-const MINIMIZED_KEY = 'agent-hub-minimized';
+const MINIMIZED_KEY = 'daily-hub-minimized';
 
 function toggleMinimize(gridItem) {
     const tile = gridItem.querySelector('.tile');
@@ -2178,7 +2021,7 @@ function setTheme(name) {
         resolved = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     }
     if (resolved !== 'dark') document.body.classList.add(`theme-${resolved}`);
-    localStorage.setItem('agent-hub-theme', name);
+    localStorage.setItem('daily-hub-theme', name);
     renderThemeMenu(name);
 }
 
@@ -2202,7 +2045,7 @@ function toggleThemeMenu() {
     const menu = document.getElementById('theme-menu');
     menu.classList.toggle('hidden');
     if (!menu.classList.contains('hidden')) {
-        const active = localStorage.getItem('agent-hub-theme') || 'dark';
+        const active = localStorage.getItem('daily-hub-theme') || 'dark';
         renderThemeMenu(active);
         // Close on outside click
         setTimeout(() => document.addEventListener('click', _closeThemeMenu, { once: true }), 0);
@@ -2217,21 +2060,21 @@ function _closeThemeMenu(e) {
 }
 
 function initTheme() {
-    const saved = localStorage.getItem('agent-hub-theme') || 'dark';
+    const saved = localStorage.getItem('daily-hub-theme') || 'dark';
     // Migrate legacy 'light' value (old body.light class) — works as-is since 'light' is still a valid theme id
     setTheme(saved);
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-        if (localStorage.getItem('agent-hub-theme') === 'auto') setTheme('auto');
+        if (localStorage.getItem('daily-hub-theme') === 'auto') setTheme('auto');
     });
 }
 
 // ─── Init ─────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
     // Clear old layout keys
-    localStorage.removeItem('agent-hub-layout');
-    localStorage.removeItem('agent-hub-layout-v2');
-    localStorage.removeItem('agent-hub-layout-v3');
-    localStorage.removeItem('agent-hub-layout-v4');
+    localStorage.removeItem('daily-hub-layout');
+    localStorage.removeItem('daily-hub-layout-v2');
+    localStorage.removeItem('daily-hub-layout-v3');
+    localStorage.removeItem('daily-hub-layout-v4');
     initTheme();
     initGrid();
     addCloseButtons();

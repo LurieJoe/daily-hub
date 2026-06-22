@@ -12,8 +12,8 @@ build/
 .token_cache.json
 
 # Runtime data (generated at runtime)
-agent-hub.log
-agent-hub-err.log
+daily-hub.log
+daily-hub-err.log
 triage_log.json
 triage_stats.json
 triage_suggestions.json

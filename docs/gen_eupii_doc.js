@@ -1,4 +1,5 @@
 const fs = require('fs');
+const path = require('path');
 const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell,
         Header, Footer, AlignmentType, HeadingLevel, BorderStyle, WidthType,
         ShadingType, PageNumber, LevelFormat } = require('docx');
@@ -126,20 +127,6 @@ const userInitiatedFlows = [
         eupiiRisk: "MEDIUM",
         eupiiDetail: "Recipient name only — but user may type customer details in the instruction",
     },
-    {
-        flow: "CXE Request Analyzer\n(CRM tile → Analyze button)",
-        source: "app.js analyzeCrmRequest()\n→ skills_router.py launch_skill()",
-        dataSent: [
-            "Customer company name",
-            "Request title",
-            "Requestor name",
-            "Request description (full text)",
-            "Region, license type, deploy intent",
-            "CRM URL",
-        ],
-        eupiiRisk: "HIGH",
-        eupiiDetail: "Full customer engagement details — company name, requestor name, description of customer's environment and issues",
-    },
 ];
 
 const skillFlows = [
@@ -159,7 +146,7 @@ const skillFlows = [
         skill: "MBR Generator",
         input: "Timeframe (e.g., June 2026)",
         eupiiRisk: "MEDIUM",
-        detail: "Pulls data from Outlook/Teams/CRM. Generated MBR may reference customer interactions and names.",
+        detail: "Pulls data from Outlook and Teams. Generated MBR may reference customer interactions and names.",
     },
     {
         skill: "Extract FRs from Meeting Transcript",
@@ -278,7 +265,7 @@ const doc = new Document({
 
             // Overview
             heading("1. Overview"),
-            para("Daily Hub is a FastAPI + JavaScript desktop dashboard that unifies Outlook, Teams, CRM, and Copilot CLI skills. Several features send data to GitHub Copilot CLI (copilot.exe) for AI-powered analysis. Copilot CLI routes requests through GitHub Copilot's API, which runs on Microsoft enterprise infrastructure with enterprise data protection (no data retention, no model training)."),
+            para("Daily Hub is a FastAPI + JavaScript desktop dashboard that unifies Outlook, Teams, and Copilot CLI skills. Several features send data to GitHub Copilot CLI (copilot.exe) for AI-powered analysis. Copilot CLI routes requests through GitHub Copilot's API, which runs on Microsoft enterprise infrastructure with enterprise data protection (no data retention, no model training)."),
             new Paragraph({ spacing: { after: 80 }, children: [] }),
             para("This document inventories all data flows where End User Personally Identifiable Information (EUPII) — specifically non-Microsoft customer data — may be sent to the Copilot service."),
             new Paragraph({ spacing: { after: 200 }, children: [] }),
@@ -454,6 +441,6 @@ const doc = new Document({
 });
 
 Packer.toBuffer(doc).then(buffer => {
-    fs.writeFileSync("C:\\Users\\jolurie\\Desktop\\agent-hub\\docs\\EUPII-Data-Flows.docx", buffer);
+    fs.writeFileSync(path.join(__dirname, "EUPII-Data-Flows.docx"), buffer);
     console.log("Created EUPII-Data-Flows.docx");
 });
