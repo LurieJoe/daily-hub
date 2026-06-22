@@ -15,6 +15,15 @@ logger = logging.getLogger("daily-hub")
 # Covers both the classic "/l/meetup-join/" and the newer "/meet/" link formats.
 _TEAMS_JOIN_RE = re.compile(r"https://teams\.microsoft\.com/(?:l/meetup-join/|meet/)[^\s>\"']+")
 
+# Matches the meeting chat thread id used to deep-link to the meeting chat.
+# Appears inside invite bodies either single-encoded (19%3ameeting_...%40thread.v2)
+# in classic join links, or double-encoded (19%253ameeting_...%2540thread.v2) in the
+# "Meeting options" link of newer "/meet/"-format invites.
+_TEAMS_THREAD_RE = re.compile(
+    r"19(?:%253a|%3a|:)meeting_[A-Za-z0-9_\-]+(?:%2540|%40|@)thread\.v2",
+    re.IGNORECASE,
+)
+
 
 def _extract_join_url(text: str) -> str:
     """Extract a Teams meeting join URL from an invite body, if present."""
@@ -25,6 +34,26 @@ def _extract_join_url(text: str) -> str:
         return ""
     # Strip trailing punctuation that may cling to the URL in plain-text bodies.
     return match.group(0).rstrip(").,>")
+
+
+def _extract_chat_thread(text: str) -> str:
+    """Extract the meeting chat thread id (19:meeting_...@thread.v2) from a body."""
+    if not text:
+        return ""
+    match = _TEAMS_THREAD_RE.search(text)
+    if not match:
+        return ""
+    thread_id = re.sub(r"%253a|%3a", ":", match.group(0), flags=re.IGNORECASE)
+    thread_id = re.sub(r"%2540|%40", "@", thread_id, flags=re.IGNORECASE)
+    return thread_id
+
+
+def _extract_chat_url(text: str) -> str:
+    """Build a Teams deep link that opens the meeting chat, if a thread id is present."""
+    thread_id = _extract_chat_thread(text)
+    if not thread_id:
+        return ""
+    return f"https://teams.microsoft.com/_#/conversations/{thread_id}?ctx=chat"
 
 
 def _get_outlook():
@@ -84,6 +113,8 @@ def _get_calendar_items_sync(start_date: datetime, end_date: datetime) -> list[d
                         "responseStatus": getattr(appt, "ResponseStatus", 0),  # 0=None, 1=Organizer, 2=Tentative, 3=Accepted, 4=Declined
                         "busyStatus": getattr(appt, "BusyStatus", 2),  # 0=Free, 1=Tentative, 2=Busy, 3=OOF, 4=WorkingElsewhere
                         "joinUrl": _extract_join_url(body),
+                        "chatUrl": _extract_chat_url(body),
+                        "chatId": _extract_chat_thread(body),
                     })
                 except Exception as e:
                     logger.warning(f"[calendar] Error reading appointment: {e}")
@@ -124,6 +155,8 @@ def _get_appointment_detail_sync(entry_id: str) -> dict:
             "optionalAttendees": getattr(appt, "OptionalAttendees", "") or "",
             "body": body,
             "joinUrl": _extract_join_url(body),
+            "chatUrl": _extract_chat_url(body),
+            "chatId": _extract_chat_thread(body),
         }
 
 

@@ -447,7 +447,45 @@ async def messages(chat_id: str):
         return {"messages": [], "error": str(e)}
 
 
-# ── Search-based message fetching (IcM 810952328 — ListChatMessages broken) ──
+# Per-thread cache for direct ListChatMessages fetches {chat_id: {data, time}}
+_direct_messages_cache: dict[str, dict] = {}
+_DIRECT_MESSAGES_TTL = 30  # seconds
+
+
+@router.get("/chat-messages/{chat_id:path}")
+async def chat_messages_direct(chat_id: str):
+    """Fetch messages for a chat/meeting thread directly via ListChatMessages.
+
+    Unlike /chats/{id}/messages (which uses KQL search keyed on a person's name),
+    this calls ListChatMessages directly by thread id. It works reliably for
+    meeting chats and is used by the Today tile's per-meeting "Chat" button.
+    Teams system event messages (call started/ended, members added) are filtered out.
+    """
+    try:
+        cached = _direct_messages_cache.get(chat_id)
+        if cached and (time.time() - cached["time"]) < _DIRECT_MESSAGES_TTL:
+            return cached["data"]
+        data = await _mcp_call("ListChatMessages", {"chatId": chat_id}, timeout=60.0)
+        raw_msgs = data.get("messages", []) if isinstance(data, dict) else []
+        formatted = []
+        for m in raw_msgs:
+            fm = _format_message(m)
+            # System event messages have no body text and no attachments — skip them.
+            if not fm["body"] and not fm["attachments"]:
+                continue
+            formatted.append(fm)
+        formatted.sort(key=lambda x: x.get("created", ""))  # oldest first (newest at bottom)
+        result = {"messages": formatted}
+        _direct_messages_cache[chat_id] = {"data": result, "time": time.time()}
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("[teams] Error fetching chat messages directly")
+        return {"messages": [], "error": str(e)}
+
+
+# ── Search-based message fetching (fallback for non-meeting 1:1/group chats) ──
 
 
 async def _search_fetch_messages(chat_id: str) -> dict:

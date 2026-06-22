@@ -1012,7 +1012,8 @@ function renderTeams(chats) {
     }
 }
 
-async function showChatDetail(chatId, topic) {
+async function showChatDetail(chatId, topic, messagesUrl) {
+    const fetchUrl = messagesUrl || `/api/teams/chats/${encodeURIComponent(chatId)}/messages`;
     // Show modal immediately with loading state
     const modal = document.getElementById('teams-chat-modal');
     const body = document.getElementById('teams-chat-body');
@@ -1024,7 +1025,7 @@ async function showChatDetail(chatId, topic) {
     `;
     modal.classList.remove('hidden');
     try {
-        const resp = await fetch(`/api/teams/chats/${encodeURIComponent(chatId)}/messages`);
+        const resp = await fetch(fetchUrl);
         const data = await resp.json();
         const messages = data.messages || [];
         const errorMsg = data.error || null;
@@ -1032,7 +1033,7 @@ async function showChatDetail(chatId, topic) {
         if (errorMsg && messages.length === 0) {
             content = `<div style="padding:24px;text-align:center">
                 <p style="color:#fbbf24;margin-bottom:12px">${escHtml(errorMsg)}</p>
-                <button onclick="showChatDetail('${escAttr(chatId)}', '${escAttr(topic)}')" class="btn-sm" style="background:rgba(255,255,255,0.1);color:#a78bfa;border:1px solid rgba(167,139,250,0.3)">↻ Retry</button>
+                <button onclick="showChatDetail('${escAttr(chatId)}', '${escAttr(topic)}', '${escAttr(fetchUrl)}')" class="btn-sm" style="background:rgba(255,255,255,0.1);color:#a78bfa;border:1px solid rgba(167,139,250,0.3)">↻ Retry</button>
             </div>`;
         } else if (messages.length === 0) {
             content = '<p style="color:#888;padding:16px">No messages</p>';
@@ -2208,12 +2209,15 @@ function renderToday(data) {
             const joinBtn = m.joinUrl
                 ? `<button onclick="event.stopPropagation();joinMeeting('${m.id}')" class="btn-sm btn-primary" style="padding:2px 8px;font-size:0.7rem;flex-shrink:0" title="Join Teams meeting">▶ Join</button>`
                 : '';
+            const chatBtn = m.chatId
+                ? `<button onclick="event.stopPropagation();openMeetingChat('${m.id}')" class="btn-sm" style="padding:2px 8px;font-size:0.7rem;flex-shrink:0" title="Open Teams meeting chat">💬 Chat</button>`
+                : '';
             
             return `
                 <div onclick="openMeetingDetail('${m.id}')" style="padding:8px;background:${bgColor};border-radius:4px;margin-bottom:6px;cursor:pointer" title="Click to view details">
                     <div style="display:flex;justify-content:space-between;align-items:start;gap:8px">
                         <div style="font-weight:500;font-size:0.85rem">${escHtml(m.subject)}${label ? ` <span style="color:#60a5fa;font-size:0.7rem">${label}</span>` : ''}</div>
-                        ${joinBtn}
+                        <div style="display:flex;gap:4px;flex-shrink:0">${joinBtn}${chatBtn}</div>
                     </div>
                     <div style="font-size:0.75rem;color:#888;margin-top:2px">
                         ${start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} → ${end.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -2426,6 +2430,15 @@ function joinMeeting(meetingId) {
     }
 }
 
+function openMeetingChat(meetingId) {
+    const m = (window._todayMeetings || {})[meetingId];
+    if (m && m.chatId) {
+        showChatDetail(m.chatId, m.subject || 'Meeting Chat', `/api/teams/chat-messages/${encodeURIComponent(m.chatId)}`);
+    } else {
+        showToast('No Teams chat available for this meeting');
+    }
+}
+
 async function openMeetingDetail(meetingId) {
     const cached = (window._todayMeetings || {})[meetingId] || {};
     const modal = document.getElementById('meeting-detail-modal');
@@ -2444,6 +2457,7 @@ async function openMeetingDetail(meetingId) {
             ? `${start.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} → ${end.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
             : '';
         const joinUrl = m.joinUrl || cached.joinUrl || '';
+        const chatId = m.chatId || cached.chatId || '';
         const meta = [];
         if (timeStr) meta.push(`🕑 ${escHtml(timeStr)}`);
         if (m.location) meta.push(`📍 ${escHtml(m.location)}`);
@@ -2452,7 +2466,10 @@ async function openMeetingDetail(meetingId) {
         body.innerHTML = `
             <div style="font-size:1.05rem;font-weight:600;margin-bottom:8px">${escHtml(m.subject || cached.subject || '(No subject)')}</div>
             <div style="font-size:0.8rem;color:#888;margin-bottom:12px;line-height:1.6">${meta.join('<br>')}</div>
-            ${joinUrl ? `<button onclick="window.open('${escAttr(joinUrl)}','_blank')" class="btn-sm btn-primary" style="margin-bottom:12px">▶ Join Teams Meeting</button>` : ''}
+            ${(joinUrl || chatId) ? `<div style="display:flex;gap:8px;margin-bottom:12px">
+                ${joinUrl ? `<button onclick="window.open('${escAttr(joinUrl)}','_blank')" class="btn-sm btn-primary">▶ Join Teams Meeting</button>` : ''}
+                ${chatId ? `<button onclick="openMeetingChat('${meetingId}')" class="btn-sm">💬 Open Chat</button>` : ''}
+            </div>` : ''}
             ${m.requiredAttendees ? `<div style="font-size:0.78rem;color:#aaa;margin-bottom:10px"><span style="color:#888">Attendees:</span> ${escHtml(m.requiredAttendees)}</div>` : ''}
             <div style="font-size:0.82rem;line-height:1.6;white-space:pre-wrap;word-break:break-word;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px">${linkify(escHtml(m.body || 'No description.'))}</div>
         `;

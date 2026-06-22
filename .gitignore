@@ -14,6 +14,8 @@ build/
 # Runtime data (generated at runtime)
 daily-hub.log
 daily-hub-err.log
+daily-hub-test.log
+daily-hub-test-err.log
 triage_log.json
 triage_stats.json
 triage_suggestions.json
