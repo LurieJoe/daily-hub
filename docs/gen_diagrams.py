@@ -61,7 +61,8 @@ def arch_diagram():
 
     tiles = [
         "\U0001f4e7 Outlook\nInbox", "\U0001f4ac Teams\nChat",
-        "\U0001f4c5 Today\nCommand Center", "\u26a1 Skills\nLauncher", "\U0001f916 AI\nTriage",
+        "\U0001f4c5 Today\nCommand Center", "\U0001f4c4 Recent\nFiles",
+        "\u26a1 Skills\nLauncher", "\U0001f916 AI\nTriage",
     ]
     tile_ids = []
     for idx, t in enumerate(tiles):
@@ -78,7 +79,8 @@ def arch_diagram():
 
     routers = [
         "outlook_router\n(COM bridge)", "teams_router\n(MCP proxy)",
-        "outlook_router\n(/today endpoint)", "skills_router\n(terminal launch)", "triage_engine\n(Copilot CLI)",
+        "outlook_router\n(/today endpoint)", "files_router\n(local FS)",
+        "skills_router\n(terminal launch)", "triage_engine\n(Copilot CLI)",
     ]
     router_ids = []
     for idx, r in enumerate(routers):
@@ -94,6 +96,7 @@ def arch_diagram():
         ("Desktop Outlook\n(pywin32 COM)", "#e67700", "#fff3bf"),
         ("agency.exe\n(MCP HTTP :9100)", "#e67700", "#fff3bf"),
         ("Calendar Agent\n(COM + AI)", "#5C2D91", "#E8DAEF"),
+        ("Files Agent\n(Recent + OneDrive)", "#495057", "#dee2e6"),
         ("Windows Terminal\n(subprocess)", "#495057", "#dee2e6"),
         ("GitHub Copilot CLI\n(subprocess)", "#5C2D91", "#E8DAEF"),
     ]
@@ -107,7 +110,7 @@ def arch_diagram():
         backend_ids.append(bid)
 
     # Arrows
-    for idx in range(5):
+    for idx in range(6):
         cx = 170 + idx * 210
         arrow(cx, 220, cx, 360, "#495057", tile_ids[idx], router_ids[idx])
         arrow(cx, 440, cx, 560, "#495057", router_ids[idx], backend_ids[idx])

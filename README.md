@@ -1,6 +1,6 @@
 # Daily Hub ⚡
 
-A personal desktop command center that unifies **Outlook inbox**, **Teams chat**, **AI email triage**, a **daily command center (Today)**, and **Copilot CLI skills** in a single browser tab. Built with FastAPI + vanilla JS, runs locally on `localhost:5050`.
+A personal desktop command center that unifies **Outlook inbox**, **Teams chat**, **AI email triage**, a **daily command center (Today)** with tasks and clickable meetings, **recent files**, and **Copilot CLI skills** in a single browser tab. Built with FastAPI + vanilla JS, runs locally on `localhost:5050`.
 
 ![Dashboard](https://img.shields.io/badge/status-running-brightgreen) ![Python](https://img.shields.io/badge/python-3.10+-blue) ![FastAPI](https://img.shields.io/badge/fastapi-0.115-009688)
 
@@ -30,7 +30,8 @@ Open **http://localhost:5050** — that's it.
 
 - **Outlook** — works immediately (talks to your desktop Outlook via COM)
 - **Teams** — works immediately (connects via agency.exe MCP proxy — no app registration needed)
-- **Today** — daily command center with calendar, conflicts, and AI-powered priorities
+- **Today** — daily command center with calendar, conflicts, tasks (Microsoft To Do), clickable meetings, and AI-powered priorities
+- **Recent Files** — your recent Microsoft 365 documents from corporate OneDrive (zero-auth, opens with one click)
 
 ### Optional Add-ons
 
@@ -106,6 +107,11 @@ If the server was left running from a previous session, `main.py` automatically 
 - **Smart email scanning** — Monday: 3 days (covers weekend), Tue-Fri: 1 day, Weekend: friendly message
 - **Calendar conflicts** — highlights overlapping meetings in red warning box with full details
 - **Today's schedule** — current and upcoming meetings with location and time
+  - **Clickable meetings** — click any meeting to open a detail modal with the full invite description and attendees
+  - **One-click Teams join** — a ▶ Join button appears inline (and in the modal) when the invite contains a Teams link; supports both classic (`/l/meetup-join/`) and new (`/meet/`) link formats
+- **Tasks (Microsoft To Do)** — your open Outlook tasks (which sync with Microsoft To Do), read via the same zero-auth COM path
+  - **View** open tasks sorted by due date, with overdue items flagged red
+  - **Check off** to complete, and a **quick-add** box to create new tasks
 - **Emails requiring action** — AI-powered detection of emails needing responses (excludes newsletters, notifications, FYI-only)
 - **Next workday prep** — AI-generated preparation notes for each meeting based on related emails
   - **Dynamic day names** — "Prep for Wednesday" (or "Prep for Monday" on Fridays)
@@ -117,6 +123,14 @@ If the server was left running from a previous session, `main.py` automatically 
   - **All customer meetings included** — mentions prep for each distinct customer meeting
 - **Collapsible sections** — click any section header to expand/collapse (▼/▶ icons)
 - **Weekend-aware** — shows "Weekend — enjoy your time off!" on Saturdays and Sundays
+
+### 📄 Recent Files
+- **Zero-auth, local** — recent files sourced from Windows Recent shortcuts and recently-modified OneDrive files via the local filesystem, tied to the signed-in Windows user. No Microsoft Graph or sign-in required
+- **Corporate M365 only** — shows only Microsoft 365 documents (Word, Excel, PowerPoint) that live in your corporate OneDrive folder; filters out images, Loop, markdown, temp/lock files, and local-only files
+- **Office-branded badges** — colored letter badges matching the app (Word = blue **W**, Excel = green **X**, PowerPoint = orange **P**)
+- **Click to open** with the default application; **📁** reveals the file in File Explorer
+- **Hide / restore** — **✕** hides a file from the view; a "*N hidden files — manage*" link opens a 🙈 Hidden Files modal with per-file **Restore** and **Restore All** (persisted in localStorage)
+- **Auto-loads** on startup and on wake
 
 ### ⚡ Copilot CLI Skills
 - **Session picker** — click **⌨️ Launch Copilot CLI** in the header to see a list of recent sessions you can resume, or start a new one
@@ -139,7 +153,7 @@ If the server was left running from a previous session, `main.py` automatically 
 - **Minimize tiles** — hover to reveal minimize button, collapses tile to header only (persisted across reloads)
 - **Close tiles** — remove tiles you don't need (restorable via Add Tile)
 - **Light/dark theme toggle** (persisted)
-- **Reset layout** button to restore default arrangement (Outlook, Teams, Today only — confirmation required). Theme preference is preserved.
+- **Reset layout** button to restore default arrangement (Outlook, Teams, Today, Recent Files — confirmation required). Theme preference is preserved.
 - **Real-time updates** via Server-Sent Events (SSE)
 
 ---
@@ -160,7 +174,7 @@ If the server was left running from a previous session, `main.py` automatically 
 ```
 ┌──────────────────────────────────────────────────────────┐
 │                   Browser (Dashboard)                    │
-│  Outlook │ Teams │ Today │ Skills (via + Add Tile)       │
+│  Outlook │ Teams │ Today │ Recent Files │ Skills (+ Add)  │
 │           ┌─────────────────────────────┐                │
 │           │ Workspace Switcher (⊞)      │                │
 │           │ Dashboard  ←→  Skills       │                │
@@ -169,16 +183,16 @@ If the server was left running from a previous session, `main.py` automatically 
        │  REST API / SSE     │       │          │
 ┌──────▼───────▼──────▼──────▼───────▼──────────▼──────────┐
 │            FastAPI (localhost:5050)                        │
-│  ┌──────────┐ ┌──────────┐ ┌──────────────┐              │
-│  │ Outlook  │ │  Teams   │ │   Triage     │              │
-│  │  Agent   │ │  Proxy   │ │   Engine     │              │
-│  │  (COM)   │ │(agency)  │ │(Copilot CLI) │              │
-│  └────┬─────┘ └────┬─────┘ └──────┬───────┘              │
-│       │ pywin32     │ HTTP/9100   │ subproc              │
-└───────┼─────────────┼─────────────┼─────────────────────┘
-        ▼             ▼             ▼
-  Desktop Outlook  agency.exe   Copilot CLI
-                   (MCP Teams)
+│  ┌──────────┐ ┌──────────┐ ┌──────────────┐ ┌──────────┐ │
+│  │ Outlook  │ │  Teams   │ │   Triage     │ │  Files   │ │
+│  │  Agent   │ │  Proxy   │ │   Engine     │ │  Agent   │ │
+│  │  (COM)   │ │(agency)  │ │(Copilot CLI) │ │(local FS)│ │
+│  └────┬─────┘ └────┬─────┘ └──────┬───────┘ └────┬─────┘ │
+│       │ pywin32     │ HTTP/9100   │ subproc       │ os    │
+└───────┼─────────────┼─────────────┼───────────────┼──────┘
+        ▼             ▼             ▼               ▼
+  Desktop Outlook  agency.exe   Copilot CLI    Windows Recent
+                   (MCP Teams)                  + OneDrive
 ```
 
 ---
@@ -190,7 +204,8 @@ If the server was left running from a previous session, `main.py` automatically 
 | **Outlook** | 60s | Unread inbox + Deleted Items meeting requests via COM. Send, reply, delete, move. Meeting handling with optional response sending. @mention detection. |
 | **Teams** | 15s | Chat list and messages via agency.exe MCP proxy on port 9100. Send messages, AI compose, hide chats. Server-side caching, auto-recovery, proactive recycling. |
 | **Triage** | Per poll | AI-powered email triage via Copilot CLI. Learns from user actions. OOF-aware. |
-| **Today** | On-demand | Daily command center with parallel AI: conflicts, schedule, action emails, meeting prep, priorities. |
+| **Today** | On-demand | Daily command center with parallel AI: conflicts, schedule, action emails, meeting prep, priorities. Plus tasks (Microsoft To Do via COM) and clickable meetings with Teams join links. |
+| **Files** | On-demand | Recent corporate-OneDrive M365 documents from the local filesystem (Windows Recent + OneDrive). Zero-auth. Open, reveal in Explorer. |
 
 ---
 
@@ -214,7 +229,11 @@ If the server was left running from a previous session, `main.py` automatically 
 | POST | `/api/outlook/messages/{id}/process-cancellation` | Process meeting cancellation |
 | DELETE | `/api/outlook/messages/{id}` | Delete email |
 | GET | `/api/outlook/folders` | List mail folders |
-| GET | `/api/outlook/today` | Daily command center (AI-powered) |
+| GET | `/api/outlook/today` | Daily command center (AI-powered; includes tasks) |
+| GET | `/api/outlook/appointment/{entry_id}` | Get meeting detail (body + Teams join link) |
+| GET | `/api/outlook/tasks` | List open Outlook/Microsoft To Do tasks |
+| POST | `/api/outlook/tasks` | Create a new task (quick-add) |
+| POST | `/api/outlook/tasks/{entry_id}/complete` | Mark a task complete |
 | GET | `/api/outlook/triage/suggestions` | Get AI triage suggestions |
 | POST | `/api/outlook/triage/dismiss/{id}` | Dismiss a suggestion with feedback |
 
@@ -238,6 +257,13 @@ If the server was left running from a previous session, `main.py` automatically 
 | GET | `/api/skills/copilot-cli/sessions` | List recent local Copilot CLI sessions for resume |
 | POST | `/api/skills/copilot-cli` | Launch Copilot CLI (new or resume by `session_id`) |
 | POST | `/api/skills/launch` | Launch a specific skill with context |
+
+### Files
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/files/recent` | List recent corporate-OneDrive M365 documents |
+| POST | `/api/files/open` | Open a file with its default application |
+| POST | `/api/files/reveal` | Reveal a file in File Explorer |
 
 ### System
 | Method | Path | Description |
@@ -275,7 +301,9 @@ daily-hub/
 ├── agents/
 │   ├── base.py              # Base agent class, SSE pub/sub
 │   ├── outlook_agent.py     # Outlook COM polling and actions
-│   ├── calendar_agent.py    # Calendar conflicts, next workday calc, tentative filtering
+│   ├── calendar_agent.py    # Calendar conflicts, next workday calc, tentative filtering, meeting join links
+│   ├── tasks_agent.py       # Outlook Tasks / Microsoft To Do via COM (get/create/complete)
+│   ├── files_agent.py       # Recent corporate-OneDrive M365 files (Windows Recent + OneDrive, zero-auth)
 │   ├── triage_engine.py     # AI triage via Copilot CLI subprocess
 │   └── ai_cache.py          # In-memory caching for AI responses
 │
@@ -284,8 +312,9 @@ daily-hub/
 │
 ├── routers/
 │   ├── auth_router.py       # /auth/status
-│   ├── outlook_router.py    # /api/outlook/* — inbox, send, reply, meetings, today, triage
+│   ├── outlook_router.py    # /api/outlook/* — inbox, send, reply, meetings, today, tasks, triage
 │   ├── teams_router.py      # /api/teams/* — Teams chat via agency.exe MCP proxy
+│   ├── files_router.py      # /api/files/* — recent files, open, reveal
 │   └── skills_router.py     # /api/skills/* — Copilot CLI skill launcher
 │
 ├── static/

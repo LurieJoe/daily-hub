@@ -1,0 +1,13 @@
+{
+  "name": "daily-hub-docs",
+  "private": true,
+  "description": "Documentation generators for Daily Hub (functional spec, pitch deck, diagrams).",
+  "scripts": {
+    "spec": "node gen_spec.js",
+    "deck": "node gen_deck.js",
+    "eupii": "node gen_eupii_doc.js"
+  },
+  "dependencies": {
+    "docx": "^9.7.1"
+  }
+}

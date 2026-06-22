@@ -24,6 +24,7 @@ inbox_entries.db
 docs/*.docx
 docs/*.pptx
 docs/*.png
+docs/node_modules/
 
 # OS
 Thumbs.db
