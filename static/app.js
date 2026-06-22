@@ -2468,13 +2468,15 @@ function linkify(text) {
 // ─── Recent Files Tile ────────────────────────────────────
 window._recentFiles = [];
 
-const FILE_ICONS = {
-    doc: '📝', docx: '📝', pdf: '📕', xls: '📊', xlsx: '📊', csv: '📊',
-    ppt: '📈', pptx: '📈', txt: '📃', md: '📃', png: '🖼️', jpg: '🖼️',
-    jpeg: '🖼️', gif: '🖼️', svg: '🖼️', zip: '🗜️', '7z': '🗜️', rar: '🗜️',
-    mp4: '🎬', mov: '🎬', mp3: '🎵', wav: '🎵', one: '📒'
+const FILE_BADGES = {
+    doc: ['W', '#2b579a'], docx: ['W', '#2b579a'], dot: ['W', '#2b579a'], dotx: ['W', '#2b579a'],
+    xls: ['X', '#217346'], xlsx: ['X', '#217346'], xlsm: ['X', '#217346'], csv: ['X', '#217346'],
+    ppt: ['P', '#c43e1c'], pptx: ['P', '#c43e1c'], pps: ['P', '#c43e1c'], ppsx: ['P', '#c43e1c']
 };
-function _fileIcon(ext) { return FILE_ICONS[(ext || '').toLowerCase()] || '📄'; }
+function _fileBadge(ext) {
+    const [letter, color] = FILE_BADGES[(ext || '').toLowerCase()] || ['F', '#6b7280'];
+    return `<span style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:3px;background:${color};color:#fff;font-size:0.62rem;font-weight:700;flex-shrink:0;margin-right:6px;vertical-align:-3px">${letter}</span>`;
+}
 
 function _fileTimeAgo(iso) {
     if (!iso) return '';
@@ -2544,7 +2546,7 @@ function renderFiles(files) {
         return `
             <div class="mail-item" onclick="openFileIdx(${idx})" title="${escHtml(f.path)}" style="cursor:pointer">
                 <div class="flex justify-between items-start">
-                    <div class="mail-from" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_fileIcon(f.ext)} ${escHtml(f.name)}</div>
+                    <div class="mail-from" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_fileBadge(f.ext)}${escHtml(f.name)}</div>
                     <span style="display:flex;align-items:center;gap:6px;white-space:nowrap;flex-shrink:0">
                         <span style="color:#888;font-size:0.7rem">${_fileTimeAgo(f.modified)}</span>
                         <button onclick="event.stopPropagation();revealFileIdx(${idx})" title="Show in folder" style="background:none;border:none;color:#666;cursor:pointer;font-size:0.75rem;padding:0 2px">📁</button>
@@ -2590,7 +2592,7 @@ function showHiddenFilesModal() {
         return `
             <div class="mail-item" style="display:flex;justify-content:space-between;align-items:center">
                 <div style="flex:1;min-width:0">
-                    <div class="mail-from" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_fileIcon(f.ext)} ${escHtml(f.name)}</div>
+                    <div class="mail-from" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_fileBadge(f.ext)}${escHtml(f.name)}</div>
                     <div class="mail-preview" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(f.dir)}</div>
                 </div>
                 <button onclick="unhideFileByIdx(${idx})" class="btn-sm" style="font-size:0.7rem;padding:2px 8px;flex-shrink:0">Restore</button>
