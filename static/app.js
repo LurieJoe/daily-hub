@@ -1323,6 +1323,7 @@ async function refreshAgentStatus() {
 function loadAllData() {
     refreshOutlook();
     refreshTeams();
+    refreshFiles();
     refreshAiStats();
 }
 
@@ -1687,7 +1688,8 @@ async function addAgent() {
 const HARDCODED_TILES = {
     'outlook': 'Outlook Inbox',
     'teams': 'Teams',
-    'today': 'Today'
+    'today': 'Today',
+    'files': 'Recent Files'
 };
 
 function _renderSkillList(skills) {
@@ -2080,6 +2082,7 @@ document.addEventListener('DOMContentLoaded', () => {
     addCloseButtons();
     restoreMinimizedState();
     checkAuth();
+    refreshFiles();
 
     // Auto-refresh when returning from sleep/lock/tab switch
     let _lastActive = Date.now();
@@ -2462,6 +2465,138 @@ function linkify(text) {
     return text.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" style="color:#60a5fa;text-decoration:underline">$1</a>');
 }
 
-function escAttr(s) {
-    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/"/g, '&quot;');
+// ─── Recent Files Tile ────────────────────────────────────
+window._recentFiles = [];
+
+const FILE_ICONS = {
+    doc: '📝', docx: '📝', pdf: '📕', xls: '📊', xlsx: '📊', csv: '📊',
+    ppt: '📈', pptx: '📈', txt: '📃', md: '📃', png: '🖼️', jpg: '🖼️',
+    jpeg: '🖼️', gif: '🖼️', svg: '🖼️', zip: '🗜️', '7z': '🗜️', rar: '🗜️',
+    mp4: '🎬', mov: '🎬', mp3: '🎵', wav: '🎵', one: '📒'
+};
+function _fileIcon(ext) { return FILE_ICONS[(ext || '').toLowerCase()] || '📄'; }
+
+function _fileTimeAgo(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    const sec = Math.floor((Date.now() - d) / 1000);
+    if (sec < 60) return 'just now';
+    const min = Math.floor(sec / 60); if (min < 60) return `${min}m ago`;
+    const hr = Math.floor(min / 60); if (hr < 24) return `${hr}h ago`;
+    const day = Math.floor(hr / 24); if (day < 7) return `${day}d ago`;
+    return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+function _getHiddenFiles() {
+    try { return JSON.parse(localStorage.getItem('daily-hub-hidden-files') || '[]'); } catch { return []; }
+}
+function hideFile(path) {
+    const hidden = _getHiddenFiles();
+    if (!hidden.includes(path)) hidden.push(path);
+    localStorage.setItem('daily-hub-hidden-files', JSON.stringify(hidden));
+    renderFiles(window._recentFiles);
+}
+function unhideFile(path) {
+    const hidden = _getHiddenFiles().filter(p => p !== path);
+    localStorage.setItem('daily-hub-hidden-files', JSON.stringify(hidden));
+    renderFiles(window._recentFiles);
+    showHiddenFilesModal();
+}
+function unhideAllFiles() {
+    localStorage.removeItem('daily-hub-hidden-files');
+    renderFiles(window._recentFiles);
+    closeModal('hidden-files-modal');
+}
+
+async function refreshFiles() {
+    const el = document.getElementById('files-list');
+    if (!el) return;
+    el.innerHTML = '<p class="tile-placeholder" style="animation:pulse 1.5s infinite">Loading recent files…</p>';
+    try {
+        const resp = await fetch('/api/files/recent');
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        window._recentFiles = data.files || [];
+        renderFiles(window._recentFiles);
+    } catch (e) {
+        el.innerHTML = `<p style="color:#f87171;font-size:0.85rem;padding:16px">Error loading files: ${e.message}</p>`;
+    }
+}
+
+function renderFiles(files) {
+    const el = document.getElementById('files-list');
+    if (!el) return;
+    const hidden = _getHiddenFiles();
+    const visible = files.filter(f => !hidden.includes(f.path));
+    const hiddenCount = files.length - visible.length;
+
+    const hiddenFooter = hiddenCount > 0
+        ? `<div style="text-align:center;padding:6px"><button onclick="showHiddenFilesModal()" style="background:none;border:none;color:#888;cursor:pointer;font-size:0.7rem">${hiddenCount} hidden file${hiddenCount > 1 ? 's' : ''} — manage</button></div>`
+        : '';
+
+    if (!visible.length) {
+        el.innerHTML = '<p class="tile-placeholder">No recent files</p>' + hiddenFooter;
+        return;
+    }
+
+    el.innerHTML = visible.map(f => {
+        const idx = window._recentFiles.indexOf(f);
+        const cloud = f.onedrive ? ' <span title="OneDrive" style="font-size:0.7rem">☁️</span>' : '';
+        return `
+            <div class="mail-item" onclick="openFileIdx(${idx})" title="${escHtml(f.path)}" style="cursor:pointer">
+                <div class="flex justify-between items-start">
+                    <div class="mail-from" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_fileIcon(f.ext)} ${escHtml(f.name)}${cloud}</div>
+                    <span style="display:flex;align-items:center;gap:6px;white-space:nowrap;flex-shrink:0">
+                        <span style="color:#888;font-size:0.7rem">${_fileTimeAgo(f.modified)}</span>
+                        <button onclick="event.stopPropagation();revealFileIdx(${idx})" title="Show in folder" style="background:none;border:none;color:#666;cursor:pointer;font-size:0.75rem;padding:0 2px">📁</button>
+                        <button onclick="event.stopPropagation();hideFileIdx(${idx})" title="Hide this file" style="background:none;border:none;color:#666;cursor:pointer;font-size:0.7rem;padding:0 2px">✕</button>
+                    </span>
+                </div>
+                <div class="mail-preview" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(f.dir)}</div>
+            </div>`;
+    }).join('') + hiddenFooter;
+}
+
+function openFileIdx(i) { const f = window._recentFiles[i]; if (f) openFilePath(f.path); }
+function revealFileIdx(i) { const f = window._recentFiles[i]; if (f) revealFilePath(f.path); }
+function hideFileIdx(i) { const f = window._recentFiles[i]; if (f) hideFile(f.path); }
+function unhideFileByIdx(i) { const f = window._recentFiles[i]; if (f) unhideFile(f.path); }
+
+async function openFilePath(path) {
+    try {
+        const resp = await fetch('/api/files/open', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path })
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        showToast('Opening…');
+    } catch (e) { showToast('Could not open file'); }
+}
+async function revealFilePath(path) {
+    try {
+        await fetch('/api/files/reveal', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path })
+        });
+    } catch (e) { showToast('Could not reveal file'); }
+}
+
+function showHiddenFilesModal() {
+    const hidden = _getHiddenFiles();
+    const hiddenFiles = (window._recentFiles || []).filter(f => hidden.includes(f.path));
+    const body = document.getElementById('hidden-files-body');
+    if (!hiddenFiles.length) { closeModal('hidden-files-modal'); return; }
+    body.innerHTML = hiddenFiles.map(f => {
+        const idx = window._recentFiles.indexOf(f);
+        return `
+            <div class="mail-item" style="display:flex;justify-content:space-between;align-items:center">
+                <div style="flex:1;min-width:0">
+                    <div class="mail-from" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_fileIcon(f.ext)} ${escHtml(f.name)}</div>
+                    <div class="mail-preview" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(f.dir)}</div>
+                </div>
+                <button onclick="unhideFileByIdx(${idx})" class="btn-sm" style="font-size:0.7rem;padding:2px 8px;flex-shrink:0">Restore</button>
+            </div>`;
+    }).join('');
+    body.innerHTML += `<div style="text-align:center;padding:8px"><button onclick="unhideAllFiles()" class="btn-sm" style="font-size:0.7rem">Restore All</button></div>`;
+    document.getElementById('hidden-files-modal').classList.remove('hidden');
 }

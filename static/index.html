@@ -134,6 +134,33 @@
             </div></div>
         </div>
 
+        <!-- Recent Files -->
+        <div class="grid-stack-item" gs-id="files" gs-w="2" gs-h="3" gs-x="0" gs-y="6" gs-min-w="2" gs-min-h="2" data-workspace="dashboard">
+            <div class="grid-stack-item-content"><div class="tile" data-agent="files">
+                <div class="tile-header drag-handle">
+                    <div class="tile-title">
+                        <span class="tile-icon" style="background:rgba(52,211,153,0.15);color:#34d399">📄</span>
+                        <h2>Recent Files</h2>
+                    </div>
+                    <button onclick="refreshFiles()" class="btn-sm">↻</button>
+                </div>
+                <div id="files-list" class="tile-content">
+                    <p class="tile-placeholder">Loading recent files…</p>
+                </div>
+            </div></div>
+        </div>
+
+    </div>
+
+    <!-- Hidden Files Modal -->
+    <div id="hidden-files-modal" class="modal hidden" onclick="if(event.target===this)closeModal('hidden-files-modal')">
+        <div class="modal-content" style="max-width:500px;max-height:70vh;overflow:hidden;display:flex;flex-direction:column">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">🙈 Hidden Files</h3>
+                <button onclick="closeModal('hidden-files-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <div id="hidden-files-body" style="overflow-y:auto;flex:1"></div>
+        </div>
     </div>
 
     <!-- Meeting Detail Modal -->
@@ -326,6 +353,6 @@
     <div id="toast" class="toast hidden"></div>
 
     <script src="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-all.js"></script>
-    <script src="/static/app.js?v=20260622a"></script>
+    <script src="/static/app.js?v=20260622b"></script>
 </body>
 </html>
