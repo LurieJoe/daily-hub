@@ -142,7 +142,10 @@
                         <span class="tile-icon" style="background:rgba(52,211,153,0.15);color:#34d399">📄</span>
                         <h2>Recent Files</h2>
                     </div>
-                    <button onclick="refreshFiles()" class="btn-sm">↻</button>
+                    <span style="display:flex;gap:4px">
+                        <button onclick="browseFiles()" class="btn-sm" title="Browse for a file to open">📂 Browse</button>
+                        <button onclick="refreshFiles()" class="btn-sm">↻</button>
+                    </span>
                 </div>
                 <div id="files-list" class="tile-content">
                     <p class="tile-placeholder">Loading recent files…</p>
@@ -353,6 +356,6 @@
     <div id="toast" class="toast hidden"></div>
 
     <script src="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-all.js"></script>
-    <script src="/static/app.js?v=20260622f"></script>
+    <script src="/static/app.js?v=20260622g"></script>
 </body>
 </html>

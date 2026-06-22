@@ -5,7 +5,7 @@ import logging
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from agents.files_agent import get_recent_files, open_file, reveal_file
+from agents.files_agent import browse_for_file, file_info, get_recent_files, open_file, reveal_file
 
 logger = logging.getLogger("daily-hub")
 router = APIRouter(prefix="/api/files", tags=["files"])
@@ -46,3 +46,18 @@ async def reveal(req: PathRequest):
         raise HTTPException(status_code=404, detail="File not found")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error revealing file: {e}")
+
+
+@router.post("/browse")
+async def browse():
+    """Show a native file picker so the user can open any file not already listed."""
+    try:
+        path = await browse_for_file()
+        if not path:
+            return {"status": "cancelled"}
+        await open_file(path)
+        return {"status": "opened", "file": file_info(path)}
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="File not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error browsing for file: {e}")

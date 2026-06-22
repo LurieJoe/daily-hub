@@ -2527,6 +2527,24 @@ function unhideAllFiles() {
     closeModal('hidden-files-modal');
 }
 
+async function browseFiles() {
+    showToast('Opening file picker…');
+    try {
+        const resp = await fetch('/api/files/browse', { method: 'POST' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        if (data.status === 'opened' && data.file) {
+            if (!window._recentFiles.some(f => f.path === data.file.path)) {
+                window._recentFiles.unshift(data.file);
+                renderFiles(window._recentFiles);
+            }
+            showToast('Opening ' + data.file.name);
+        }
+    } catch (e) {
+        showToast('Could not open file picker');
+    }
+}
+
 async function refreshFiles() {
     const el = document.getElementById('files-list');
     if (!el) return;
