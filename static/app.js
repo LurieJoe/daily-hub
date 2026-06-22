@@ -2541,11 +2541,10 @@ function renderFiles(files) {
 
     el.innerHTML = visible.map(f => {
         const idx = window._recentFiles.indexOf(f);
-        const cloud = f.onedrive ? ' <span title="OneDrive" style="font-size:0.7rem">☁️</span>' : '';
         return `
             <div class="mail-item" onclick="openFileIdx(${idx})" title="${escHtml(f.path)}" style="cursor:pointer">
                 <div class="flex justify-between items-start">
-                    <div class="mail-from" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_fileIcon(f.ext)} ${escHtml(f.name)}${cloud}</div>
+                    <div class="mail-from" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_fileIcon(f.ext)} ${escHtml(f.name)}</div>
                     <span style="display:flex;align-items:center;gap:6px;white-space:nowrap;flex-shrink:0">
                         <span style="color:#888;font-size:0.7rem">${_fileTimeAgo(f.modified)}</span>
                         <button onclick="event.stopPropagation();revealFileIdx(${idx})" title="Show in folder" style="background:none;border:none;color:#666;cursor:pointer;font-size:0.75rem;padding:0 2px">📁</button>
