@@ -102,7 +102,18 @@ function renderOutlook(messages) {
     }
 
     if (!messages.length) {
-        list.innerHTML = '<p class="text-gray-500 text-sm p-4">No messages</p>';
+        const cheers = [
+            'Inbox Zero for the win!',
+            'All done for the day!',
+            'Nothing left to read.',
+            'Inbox achievement unlocked!',
+        ];
+        const msg = cheers[Math.floor(Math.random() * cheers.length)];
+        list.innerHTML = `<div class="inbox-zero">
+            <div class="balloon">🎈</div>
+            <div class="headline">${msg}</div>
+            <div class="subtext">Enjoy your empty inbox</div>
+        </div>`;
         return;
     }
 

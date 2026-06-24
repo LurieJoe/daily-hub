@@ -573,6 +573,35 @@ header {
     text-align: center;
 }
 
+/* ─── Inbox Zero empty state ───────────────────────── */
+.inbox-zero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 28px 16px;
+    gap: 6px;
+}
+.inbox-zero .balloon {
+    font-size: 2.4rem;
+    line-height: 1;
+    animation: balloon-float 3.5s ease-in-out infinite;
+}
+.inbox-zero .headline {
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--text-main, #e5e7eb);
+}
+.inbox-zero .subtext {
+    font-size: 0.8rem;
+    color: var(--text-faint);
+}
+@keyframes balloon-float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-8px); }
+}
+
 /* ─── Empty / Add Tile ─────────────────────────────── */
 .tile-empty {
     border: 2px dashed var(--tile-border);
