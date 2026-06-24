@@ -2562,7 +2562,11 @@ async function browseFiles() {
 async function refreshFiles() {
     const el = document.getElementById('files-list');
     if (!el) return;
-    el.innerHTML = '<p class="tile-placeholder" style="animation:pulse 1.5s infinite">Loading recent files…</p>';
+    // Only show the loading placeholder on first load — otherwise re-render in
+    // place so the tile doesn't flash on every wake/visibility refresh.
+    if (!el.children.length || el.querySelector('.tile-placeholder')) {
+        el.innerHTML = '<p class="tile-placeholder" style="animation:pulse 1.5s infinite">Loading recent files…</p>';
+    }
     try {
         const resp = await fetch('/api/files/recent');
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -2570,7 +2574,10 @@ async function refreshFiles() {
         window._recentFiles = data.files || [];
         renderFiles(window._recentFiles);
     } catch (e) {
-        el.innerHTML = `<p style="color:#f87171;font-size:0.85rem;padding:16px">Error loading files: ${e.message}</p>`;
+        // Only surface an error if the tile has no real content yet
+        if (!el.children.length || el.querySelector('.tile-placeholder')) {
+            el.innerHTML = `<p style="color:#f87171;font-size:0.85rem;padding:16px">Error loading files: ${e.message}</p>`;
+        }
     }
 }
 
