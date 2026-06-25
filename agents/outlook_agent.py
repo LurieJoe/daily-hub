@@ -4,6 +4,7 @@ No Graph API permissions needed — reads directly from the desktop Outlook app.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -27,23 +28,42 @@ _recently_deleted: dict[str, float] = {}  # entry_id → deletion timestamp
 _DELETED_SUPPRESS_TTL = 120  # suppress for 2 minutes
 
 
+@contextlib.contextmanager
+def _com_apartment():
+    """Serialize Outlook COM access AND pair CoInitialize with CoUninitialize.
+
+    The dashboard runs continuously and reaches Outlook from a shared thread
+    pool. Calling pythoncom.CoInitialize() without a matching CoUninitialize()
+    leaks a COM apartment reference on each worker thread for the entire life
+    of the server process — which over long uninterrupted runs degrades and
+    eventually crashes Outlook. This context manager guarantees the pairing so
+    the apartment is released after every COM operation.
+    """
+    import pythoncom
+    with _outlook_com_lock:
+        pythoncom.CoInitialize()
+        try:
+            yield
+        finally:
+            pythoncom.CoUninitialize()
+
+
 def _get_outlook():
     """Get Outlook COM object. Outlook must be running.
 
-    Caller MUST hold _outlook_com_lock.
+    Caller MUST be inside a ``_com_apartment()`` block (which holds the lock
+    and owns CoInitialize/CoUninitialize).
     """
-    import pythoncom
     import win32com.client
-    pythoncom.CoInitialize()
     return win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
 
 
 def _com_serialized(fn):
-    """Decorator: acquire _outlook_com_lock around COM-calling functions."""
+    """Decorator: run a COM-calling function inside a balanced COM apartment."""
     import functools
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
-        with _outlook_com_lock:
+        with _com_apartment():
             return fn(*args, **kwargs)
     return wrapper
 
@@ -86,7 +106,7 @@ def get_user_identity() -> dict:
 
     outlook_name = None
     try:
-        with _outlook_com_lock:
+        with _com_apartment():
             ns = _get_outlook()
             raw = getattr(ns.CurrentUser, "Name", None)
             outlook_name = raw.strip() if raw else None
@@ -477,9 +497,7 @@ async def send_email(token: str = None, to: str = "", subject: str = "", body: s
 
 @_com_serialized
 def _send_email_sync(to: str, subject: str, body: str) -> bool:
-    import pythoncom
     import win32com.client
-    pythoncom.CoInitialize()
     app = win32com.client.Dispatch("Outlook.Application")
     mail = app.CreateItem(0)  # 0 = olMailItem
     mail.Subject = subject
@@ -716,10 +734,8 @@ def _com_date_to_iso(com_date) -> str:
 @_com_serialized
 def _search_inbox_sync(query: str, top: int = 20) -> list[dict]:
     """Search all mail folders using Outlook AdvancedSearch (uses Windows Search index)."""
-    import pythoncom
     import win32com.client
     import time
-    pythoncom.CoInitialize()
     app = win32com.client.Dispatch("Outlook.Application")
     ns = app.GetNamespace("MAPI")
 

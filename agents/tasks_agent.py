@@ -7,7 +7,7 @@ Outlook COM lock so it never collides with the Outlook/calendar agents.
 import asyncio
 import logging
 
-from agents.outlook_agent import _outlook_com_lock, _get_outlook, _com_date_to_iso
+from agents.outlook_agent import _com_apartment, _get_outlook, _com_date_to_iso
 
 logger = logging.getLogger("daily-hub")
 
@@ -30,7 +30,7 @@ def _due_date_iso(com_date) -> str:
 
 def _get_tasks_sync() -> list[dict]:
     """Fetch incomplete tasks, sorted by due date (undated last)."""
-    with _outlook_com_lock:
+    with _com_apartment():
         try:
             ns = _get_outlook()
             folder = ns.GetDefaultFolder(_OL_FOLDER_TASKS)
@@ -73,7 +73,7 @@ async def get_tasks() -> list[dict]:
 
 
 def _complete_task_sync(entry_id: str) -> bool:
-    with _outlook_com_lock:
+    with _com_apartment():
         ns = _get_outlook()
         task = ns.GetItemFromID(entry_id)
         try:
@@ -90,12 +90,10 @@ async def complete_task(entry_id: str) -> bool:
 
 
 def _create_task_sync(subject: str, due_date: str | None) -> dict:
-    import pythoncom
     import win32com.client
     from datetime import datetime
 
-    with _outlook_com_lock:
-        pythoncom.CoInitialize()
+    with _com_apartment():
         app = win32com.client.Dispatch("Outlook.Application")
         task = app.CreateItem(_OL_TASK_ITEM)
         task.Subject = subject

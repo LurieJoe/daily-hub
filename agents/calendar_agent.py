@@ -7,7 +7,7 @@ import asyncio
 import logging
 import re
 from datetime import datetime, timedelta, timezone
-from agents.outlook_agent import _outlook_com_lock
+from agents.outlook_agent import _com_apartment
 
 logger = logging.getLogger("daily-hub")
 
@@ -59,11 +59,9 @@ def _extract_chat_url(text: str) -> str:
 def _get_outlook():
     """Get Outlook COM object. Outlook must be running.
 
-    Caller MUST hold _outlook_com_lock.
+    Caller MUST be inside a ``_com_apartment()`` block.
     """
-    import pythoncom
     import win32com.client
-    pythoncom.CoInitialize()
     return win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
 
 
@@ -84,7 +82,7 @@ def _com_date_to_iso(com_date) -> str:
 
 def _get_calendar_items_sync(start_date: datetime, end_date: datetime) -> list[dict]:
     """Fetch calendar appointments between start and end dates."""
-    with _outlook_com_lock:
+    with _com_apartment():
         try:
             ns = _get_outlook()
             calendar = ns.GetDefaultFolder(9)  # 9 = olFolderCalendar
@@ -140,7 +138,7 @@ async def get_today_calendar() -> list[dict]:
 
 def _get_appointment_detail_sync(entry_id: str) -> dict:
     """Fetch a single appointment's full detail (including body) by EntryID."""
-    with _outlook_com_lock:
+    with _com_apartment():
         ns = _get_outlook()
         appt = ns.GetItemFromID(entry_id)
         body = getattr(appt, "Body", "") or ""
