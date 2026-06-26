@@ -133,12 +133,26 @@ async def _mcp_initialize():
             "params": {"protocolVersion": "2024-11-05", "capabilities": {},
                        "clientInfo": {"name": "daily-hub", "version": "1.0"}},
         }
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(f"http://localhost:{AGENCY_PORT}/", json=init_payload)
-            resp.raise_for_status()
-            _mcp_id += 1
-            notif = {"jsonrpc": "2.0", "id": _mcp_id, "method": "notifications/initialized", "params": {}}
-            await client.post(f"http://localhost:{AGENCY_PORT}/", json=notif)
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(f"http://localhost:{AGENCY_PORT}/", json=init_payload)
+                resp.raise_for_status()
+                _mcp_id += 1
+                notif = {"jsonrpc": "2.0", "id": _mcp_id, "method": "notifications/initialized", "params": {}}
+                # This is a JSON-RPC *notification* — agency returns no body and may
+                # hold the SSE stream open. Fire-and-forget with a short timeout and
+                # treat a read timeout as success (no response is expected).
+                try:
+                    await client.post(f"http://localhost:{AGENCY_PORT}/", json=notif,
+                                      timeout=httpx.Timeout(5.0, read=2.0))
+                except httpx.TimeoutException:
+                    pass
+        except (httpx.TimeoutException, httpx.ConnectError) as exc:
+            # Reused agency is in a stale/zombie state — recycle it so the caller's
+            # retry gets a clean session instead of hanging the whole request.
+            logger.warning(f"[teams] MCP initialize failed ({exc}); recycling agency...")
+            _kill_agency()
+            raise
         _mcp_initialized = True
         logger.info("[teams] MCP handshake complete")
 
@@ -162,7 +176,15 @@ async def _mcp_call_inner(tool_name: str, arguments: dict[str, Any] | None = Non
         await start_agency_proxy()
     if not _proxy_alive():
         raise HTTPException(status_code=503, detail="Teams MCP proxy not running — is agency.exe installed?")
-    await _mcp_initialize()
+    try:
+        await _mcp_initialize()
+    except (httpx.TimeoutException, httpx.ConnectError) as exc:
+        # _mcp_initialize already recycled the agency. Retry once with a fresh one.
+        if _retry:
+            logger.warning(f"[teams] MCP init failed ({exc}); restarting agency and retrying...")
+            await start_agency_proxy()
+            return await _mcp_call_inner(tool_name, arguments, _retry=False, timeout=timeout)
+        raise HTTPException(status_code=504, detail="Teams MCP proxy init timed out")
 
     _mcp_id += 1
     payload = {
@@ -403,6 +425,19 @@ async def chats():
         return {"chats": [], "error": str(e)}
     finally:
         _chats_fetch_in_progress = False
+
+
+async def warm_chats():
+    """Background startup warmup: prime the chats cache so the user's first
+    Teams view is instant. If a reused/orphaned agency is stale, this runs the
+    slow recycle path here (invisibly) instead of on the user's first click."""
+    try:
+        logger.info("[teams] Warming up chats cache in background...")
+        result = await chats()
+        n = len(result.get("chats", [])) if isinstance(result, dict) else 0
+        logger.info(f"[teams] Warmup complete — {n} chats cached")
+    except Exception as e:
+        logger.warning(f"[teams] Chats warmup failed (will retry on demand): {e}")
 
 
 @router.get("/chats/{chat_id}/messages")

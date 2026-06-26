@@ -1626,13 +1626,36 @@ const REMOVED_TILES_KEY = 'daily-hub-removed-tiles';
 
 function _wsLayoutKey(ws) { return LAYOUT_KEY_PREFIX + (ws || _currentWorkspace); }
 
+// Write a workspace's saved tile positions onto the DOM gs-* attributes BEFORE
+// GridStack initializes. GridStack reads these attrs on init, so tiles render
+// directly in their saved spots — eliminating the visible "shift" that happened
+// when positions were applied (and animated) only after init each refresh.
+function _preapplySavedLayout(ws) {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(_wsLayoutKey(ws)) || 'null'); } catch { saved = null; }
+    if (!Array.isArray(saved)) return;
+    const posMap = {};
+    saved.forEach(l => { if (l && l.id) posMap[l.id] = l; });
+    document.querySelectorAll('.grid-stack-item[gs-id]').forEach(el => {
+        const p = posMap[el.getAttribute('gs-id')];
+        if (!p) return;
+        el.setAttribute('gs-x', p.x);
+        el.setAttribute('gs-y', Math.max(0, p.y));
+        if (p.w) el.setAttribute('gs-w', p.w);
+        if (p.h) el.setAttribute('gs-h', p.h);
+    });
+}
+
 function initGrid() {
+    // Seed saved positions into the DOM before init so nothing animates on load.
+    _preapplySavedLayout(_currentWorkspace);
+
     grid = GridStack.init({
         column: 7,
         cellHeight: 80,
         margin: 0,
         handle: '.drag-handle',
-        animate: true,
+        animate: false,
         float: true,
         resizable: { handles: 'se,sw,e,w,s' },
     }, '#tile-grid');
@@ -1654,9 +1677,13 @@ function initGrid() {
 
     // Layout restore happens below, after workspace visibility is applied
 
-    // Save layout on change — only visible tiles, per workspace
-    grid.on('change', () => {
-        if (_wsSwitching) return;  // don't save during workspace transitions
+    // Save layout only on real user gestures (drag/resize end), never on
+    // programmatic reflows. Saving on every 'change' created a feedback loop:
+    // GridStack auto-reflows on load → 'change' fires async after the
+    // _wsSwitching guard is cleared → the nudged layout gets saved → next
+    // reload nudges again, making tiles drift down a row each time.
+    const _saveLayoutOnGesture = () => {
+        if (_wsSwitching) return;
         const layout = grid.getGridItems()
             .filter(el => el.style.display !== 'none')
             .map(el => ({
@@ -1667,7 +1694,9 @@ function initGrid() {
                 h: parseInt(el.getAttribute('gs-h')) || 2,
             }));
         localStorage.setItem(_wsLayoutKey(_currentWorkspace), JSON.stringify(layout));
-    });
+    };
+    grid.on('dragstop', _saveLayoutOnGesture);
+    grid.on('resizestop', _saveLayoutOnGesture);
 
     // Restore workspace assignments before applying workspace visibility
     _restoreWsAssignments();
@@ -1676,6 +1705,10 @@ function initGrid() {
     _wsSwitching = true;
     _applyWorkspaceAndRestore(_currentWorkspace);
     _wsSwitching = false;
+
+    // Enable animation only now, so the initial load/restore never animates
+    // (which is what made the tiles appear to shift on every refresh).
+    if (grid.setAnimation) grid.setAnimation(true);
 }
 
 function resetLayout() {
@@ -2109,6 +2142,7 @@ document.addEventListener('DOMContentLoaded', () => {
     restoreMinimizedState();
     checkAuth();
     refreshFiles();
+    renderShortcuts();
 
     // Auto-refresh when returning from sleep/lock/tab switch
     let _lastActive = Date.now();
@@ -2552,6 +2586,33 @@ function unhideAllFiles() {
     closeModal('hidden-files-modal');
 }
 
+// Pinned files: stored as full file objects so they stay on top even if they
+// later drop out of the recent (MRU) list. Persisted per-browser.
+const PINNED_FILES_KEY = 'daily-hub-pinned-files';
+function _getPinnedFiles() {
+    try { return JSON.parse(localStorage.getItem(PINNED_FILES_KEY) || '[]'); } catch { return []; }
+}
+function _savePinnedFiles(list) {
+    localStorage.setItem(PINNED_FILES_KEY, JSON.stringify(list));
+}
+function togglePinDisp(i) {
+    const f = (window._filesDisplay || [])[i];
+    if (!f) return;
+    let pinned = _getPinnedFiles();
+    if (pinned.some(p => p.path === f.path)) {
+        pinned = pinned.filter(p => p.path !== f.path);
+        showToast('Unpinned');
+    } else {
+        pinned.unshift({ path: f.path, name: f.name, ext: f.ext, dir: f.dir, modified: f.modified });
+        showToast('Pinned to top');
+    }
+    _savePinnedFiles(pinned);
+    renderFiles(window._recentFiles);
+}
+function openFileDisp(i) { const f = (window._filesDisplay || [])[i]; if (f) openFilePath(f.path); }
+function revealFileDisp(i) { const f = (window._filesDisplay || [])[i]; if (f) revealFilePath(f.path); }
+function hideFileDisp(i) { const f = (window._filesDisplay || [])[i]; if (f) hideFile(f.path); }
+
 async function browseFiles() {
     showToast('Opening file picker…');
     try {
@@ -2567,6 +2628,187 @@ async function browseFiles() {
         }
     } catch (e) {
         showToast('Could not open file picker');
+    }
+}
+
+// ─── Shortcuts ────────────────────────────────────────────
+// User-defined launchers for any app/file. Stored per-browser in
+// localStorage so the shared app ships with zero personal shortcuts.
+// Each shortcut carries independent `header`/`tile` placement flags.
+const SHORTCUTS_KEY = 'daily-hub-shortcuts';
+
+function _getShortcuts() {
+    try {
+        const list = JSON.parse(localStorage.getItem(SHORTCUTS_KEY) || '[]');
+        // Migrate older shortcuts (no placement flags) → show in both.
+        return list.map(s => ({
+            ...s,
+            header: s.header === undefined ? true : s.header,
+            tile: s.tile === undefined ? true : s.tile,
+        }));
+    } catch { return []; }
+}
+function _saveShortcuts(list) {
+    localStorage.setItem(SHORTCUTS_KEY, JSON.stringify(list));
+}
+
+// source = 'header' or 'tile' — only used to pick a sensible default placement.
+async function addShortcut(source = 'tile') {
+    showToast('Opening picker…');
+    let data;
+    try {
+        const resp = await fetch('/api/launcher/browse', { method: 'POST' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        data = await resp.json();
+    } catch (e) {
+        showToast('Could not open picker');
+        return;
+    }
+    if (!data || data.status !== 'selected') return;  // cancelled
+
+    const label = (prompt('Name this shortcut:', data.name) || '').trim();
+    if (!label) return;  // user cancelled the name prompt
+
+    // Prefer the real extracted app icon; only ask for an emoji if none.
+    const icon = data.icon || '';
+    const emoji = icon ? '' : ((prompt('Optional emoji (leave blank for 🚀):', '') || '').trim() || '🚀');
+
+    const where = (prompt(
+        'Show this shortcut where?\n  H = header bar\n  T = tile\n  B = both',
+        source === 'header' ? 'H' : 'T'
+    ) || '').trim().toUpperCase();
+    if (!where) return;  // cancelled
+    const header = where.startsWith('H') || where.startsWith('B');
+    const tile = where.startsWith('T') || where.startsWith('B');
+    if (!header && !tile) { showToast('Enter H, T, or B'); return; }
+
+    const list = _getShortcuts();
+    list.push({ id: 'sc-' + Date.now(), label, emoji, icon, path: data.path, header, tile });
+    _saveShortcuts(list);
+    renderShortcuts();
+    showToast('Shortcut added');
+}
+
+// Adds a special "Copilot CLI" shortcut. Unlike file shortcuts, launching it
+// opens the session picker (launchCopilotCLI) so the user can resume a session.
+// Only one may exist at a time; the ⌨️ CLI add button hides while it's present.
+function addCopilotShortcut() {
+    if (_getShortcuts().some(s => s.kind === 'copilot-cli')) {
+        showToast('Copilot CLI shortcut already exists');
+        renderShortcuts();
+        return;
+    }
+    const where = (prompt(
+        'Show Copilot CLI shortcut where?\n  H = header bar\n  T = tile\n  B = both',
+        'B'
+    ) || '').trim().toUpperCase();
+    if (!where) return;
+    const header = where.startsWith('H') || where.startsWith('B');
+    const tile = where.startsWith('T') || where.startsWith('B');
+    if (!header && !tile) { showToast('Enter H, T, or B'); return; }
+
+    const list = _getShortcuts();
+    list.push({ id: 'sc-' + Date.now(), label: 'Copilot CLI', emoji: '⌨️', icon: '', path: '', kind: 'copilot-cli', header, tile });
+    _saveShortcuts(list);
+    renderShortcuts();
+    showToast('Copilot CLI shortcut added');
+}
+
+// Rename any shortcut (including the Copilot CLI one).
+function renameShortcut(id) {
+    const list = _getShortcuts();
+    const sc = list.find(s => s.id === id);
+    if (!sc) return;
+    const label = (prompt('Rename shortcut:', sc.label) || '').trim();
+    if (!label || label === sc.label) return;
+    sc.label = label;
+    _saveShortcuts(list);
+    renderShortcuts();
+}
+
+async function launchShortcut(id) {
+    const sc = _getShortcuts().find(s => s.id === id);
+    if (!sc) return;
+    // Copilot CLI is special: open the session picker so the user can resume.
+    if (sc.kind === 'copilot-cli') { launchCopilotCLI(); return; }
+    showToast('Launching ' + sc.label + '…');
+    try {
+        const resp = await fetch('/api/launcher/open', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: sc.path }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    } catch (e) {
+        showToast('Could not launch ' + sc.label);
+    }
+}
+
+// location = 'header' | 'tile' — clears just that placement; drops the
+// shortcut entirely only when it's no longer shown anywhere.
+function removeShortcut(id, location) {
+    let list = _getShortcuts();
+    const sc = list.find(s => s.id === id);
+    if (!sc) return;
+    if (location === 'header') sc.header = false;
+    else if (location === 'tile') sc.tile = false;
+    else { sc.header = false; sc.tile = false; }
+    list = list.filter(s => s.header || s.tile);
+    _saveShortcuts(list);
+    renderShortcuts();
+}
+
+function renderShortcuts() {
+    const list = _getShortcuts();
+    // Hide the ⌨️ CLI add button while a Copilot CLI shortcut already exists.
+    const cliBtn = document.getElementById('add-cli-btn');
+    if (cliBtn) cliBtn.style.display = list.some(s => s.kind === 'copilot-cli') ? 'none' : '';
+    // Icon markup: real extracted PNG if available, else the emoji fallback.
+    const iconHtml = (s, px) => s.icon
+        ? `<img src="${s.icon}" alt="" style="width:${px}px;height:${px}px;flex-shrink:0;vertical-align:middle">`
+        : `<span style="flex-shrink:0">${_escHtml(s.emoji)}</span>`;
+    const tipOf = (s) => s.kind === 'copilot-cli' ? 'Copilot CLI — resume or start a session' : s.path;
+
+    // Header buttons (right of Launch Copilot CLI)
+    const header = document.getElementById('header-shortcuts');
+    if (header) {
+        header.innerHTML = list.filter(s => s.header).map(s => `
+            <span style="display:inline-flex;align-items:center;flex-shrink:0">
+                <button onclick="launchShortcut('${s.id}')" title="${_escHtml(tipOf(s))}"
+                    class="bg-white/10 hover:bg-white/20 text-white pl-3 pr-2 py-1 rounded-l-md text-xs transition"
+                    style="display:inline-flex;align-items:center;gap:5px">
+                    ${iconHtml(s, 14)} ${_escHtml(s.label)}
+                </button>
+                <button onclick="renameShortcut('${s.id}')" title="Rename"
+                    class="bg-white/10 hover:bg-white/20 px-1 py-1 text-xs transition" style="color:#aaa">✎</button>
+                <button onclick="removeShortcut('${s.id}','header')" title="Remove from header bar"
+                    class="bg-white/10 hover:bg-white/20 pl-1 pr-2 py-1 rounded-r-md text-xs transition"
+                    style="color:#aaa">✕</button>
+            </span>`).join('');
+    }
+
+    // Shortcuts tile
+    const tile = document.getElementById('shortcuts-list');
+    if (tile) {
+        const tileList = list.filter(s => s.tile);
+        if (!tileList.length) {
+            tile.innerHTML = '<p class="tile-placeholder">No shortcuts yet — click ＋ Add to pin an app or file</p>';
+        } else {
+            tile.innerHTML = tileList.map(s => `
+                <div class="mail-item" style="display:flex;align-items:center;gap:8px">
+                    <button onclick="launchShortcut('${s.id}')" title="${_escHtml(tipOf(s))}"
+                        style="flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;border:none;color:#e0e0e0;cursor:pointer;text-align:left;padding:0">
+                        <span style="font-size:1.1rem;flex-shrink:0;display:inline-flex">${iconHtml(s, 20)}</span>
+                        <span class="truncate" style="font-size:0.85rem">${_escHtml(s.label)}</span>
+                    </button>
+                    <button onclick="renameShortcut('${s.id}');event.stopPropagation()" title="Rename"
+                        style="background:none;border:none;color:#666;cursor:pointer;font-size:0.8rem;flex-shrink:0;padding:2px 3px"
+                        onmouseover="this.style.color='#e0e0e0'" onmouseout="this.style.color='#666'">✎</button>
+                    <button onclick="removeShortcut('${s.id}','tile');event.stopPropagation()" title="Remove from tile"
+                        style="background:none;border:none;color:#666;cursor:pointer;font-size:0.8rem;flex-shrink:0;padding:2px 3px"
+                        onmouseover="this.style.color='#f87171'" onmouseout="this.style.color='#666'">✕</button>
+                </div>`).join('');
+        }
     }
 }
 
@@ -2596,28 +2838,44 @@ function renderFiles(files) {
     const el = document.getElementById('files-list');
     if (!el) return;
     const hidden = _getHiddenFiles();
-    const visible = files.filter(f => !hidden.includes(f.path));
-    const hiddenCount = files.length - visible.length;
+    const pinned = _getPinnedFiles();
+    const pinnedPaths = new Set(pinned.map(p => p.path));
+    const live = files || [];
+    const liveByPath = {};
+    live.forEach(f => { liveByPath[f.path] = f; });
+
+    // Pinned files first (refreshed from live data when present), always shown.
+    const pinnedDisplay = pinned.map(p => liveByPath[p.path] || p);
+    // Then non-pinned, non-hidden recent files.
+    const others = live.filter(f => !pinnedPaths.has(f.path) && !hidden.includes(f.path));
+    const hiddenCount = live.filter(f => !pinnedPaths.has(f.path) && hidden.includes(f.path)).length;
+
+    const displayList = pinnedDisplay.concat(others);
+    window._filesDisplay = displayList;
 
     const hiddenFooter = hiddenCount > 0
         ? `<div style="text-align:center;padding:6px"><button onclick="showHiddenFilesModal()" style="background:none;border:none;color:#888;cursor:pointer;font-size:0.7rem">${hiddenCount} hidden file${hiddenCount > 1 ? 's' : ''} — manage</button></div>`
         : '';
 
-    if (!visible.length) {
+    if (!displayList.length) {
         el.innerHTML = '<p class="tile-placeholder">No recent files</p>' + hiddenFooter;
         return;
     }
 
-    el.innerHTML = visible.map(f => {
-        const idx = window._recentFiles.indexOf(f);
+    el.innerHTML = displayList.map((f, i) => {
+        const isPinned = pinnedPaths.has(f.path);
+        const accent = isPinned ? 'border-left:2px solid #fbbf24;padding-left:6px;' : '';
+        const pinBtn = `<button onclick="event.stopPropagation();togglePinDisp(${i})" title="${isPinned ? 'Unpin' : 'Pin to top'}" style="background:none;border:none;color:${isPinned ? '#fbbf24' : '#666'};cursor:pointer;font-size:0.75rem;padding:0 2px">📌</button>`;
+        const hideBtn = isPinned ? '' : `<button onclick="event.stopPropagation();hideFileDisp(${i})" title="Hide this file" style="background:none;border:none;color:#666;cursor:pointer;font-size:0.7rem;padding:0 2px">✕</button>`;
         return `
-            <div class="mail-item" onclick="openFileIdx(${idx})" title="${escHtml(f.path)}" style="cursor:pointer">
+            <div class="mail-item" onclick="openFileDisp(${i})" title="${escHtml(f.path)}" style="cursor:pointer;${accent}">
                 <div class="flex justify-between items-start">
                     <div class="mail-from" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_fileBadge(f.ext)}${escHtml(f.name)}</div>
                     <span style="display:flex;align-items:center;gap:6px;white-space:nowrap;flex-shrink:0">
                         <span style="color:#888;font-size:0.7rem">${_fileTimeAgo(f.modified)}</span>
-                        <button onclick="event.stopPropagation();revealFileIdx(${idx})" title="Show in folder" style="background:none;border:none;color:#666;cursor:pointer;font-size:0.75rem;padding:0 2px">📁</button>
-                        <button onclick="event.stopPropagation();hideFileIdx(${idx})" title="Hide this file" style="background:none;border:none;color:#666;cursor:pointer;font-size:0.7rem;padding:0 2px">✕</button>
+                        ${pinBtn}
+                        <button onclick="event.stopPropagation();revealFileDisp(${i})" title="Show in folder" style="background:none;border:none;color:#666;cursor:pointer;font-size:0.75rem;padding:0 2px">📁</button>
+                        ${hideBtn}
                     </span>
                 </div>
                 <div class="mail-preview" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(f.dir)}</div>

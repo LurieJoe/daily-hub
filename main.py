@@ -14,7 +14,7 @@ from config import settings
 from agents.base import subscribe, unsubscribe
 from agents.outlook_agent import OutlookAgent
 from agents.triage_engine import get_triage_stats
-from routers import auth_router, outlook_router, teams_router, skills_router, files_router
+from routers import auth_router, outlook_router, teams_router, skills_router, files_router, launcher_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
 logger = logging.getLogger("daily-hub")
@@ -30,6 +30,9 @@ async def lifespan(app: FastAPI):
     logger.info("Daily Hub starting...")
     await outlook_agent.start(lambda: None)  # COM-based, no token needed
     await teams_router.start_agency_proxy()
+    # Warm the Teams chats cache in the background so the user's first view is
+    # instant (and any stale-agency recycle happens off the request path).
+    asyncio.create_task(teams_router.warm_chats())
     yield
     logger.info("Daily Hub shutting down...")
     for agent in all_agents:
@@ -45,6 +48,7 @@ app.include_router(outlook_router.router)
 app.include_router(teams_router.router)
 app.include_router(skills_router.router)
 app.include_router(files_router.router)
+app.include_router(launcher_router.router)
 
 
 # SSE endpoint for real-time updates

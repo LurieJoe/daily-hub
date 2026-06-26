@@ -27,7 +27,7 @@
 <body class="min-h-screen">
     <!-- Header -->
     <header class="px-6 py-3 flex items-center justify-between shadow-lg">
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-3" style="min-width:0;flex:1 1 auto">
             <svg class="w-7 h-7" fill="none" stroke="white" viewBox="0 0 24 24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="1" y="1" width="9.5" height="9.5" rx="2"/>
                 <rect x="1" y="13.5" width="9.5" height="9.5" rx="2"/>
@@ -35,12 +35,13 @@
                 <rect x="13.5" y="16.5" width="9.5" height="6.5" rx="2"/>
             </svg>
             <h1 class="text-lg font-bold text-white tracking-wide">Daily Hub</h1>
-            <button onclick="launchCopilotCLI()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition ml-4" title="Launch Copilot CLI in a new terminal">⌨️ Launch Copilot CLI</button>
-            <button onclick="addAgent()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition" title="Add a new tile">+ Add Tile</button>
             <div id="workspace-switcher" style="display:inline-flex;gap:2px;margin-left:16px;background:rgba(255,255,255,0.1);border-radius:6px;padding:2px">
                 <button onclick="switchWorkspace('dashboard')" data-ws="dashboard" class="ws-btn ws-active" title="Outlook, Teams, Calendar">🏠 Dashboard</button>
                 <button onclick="switchWorkspace('skills')" data-ws="skills" class="ws-btn" title="Skills & Agents">⚡ Skills</button>
             </div>
+            <button onclick="addAgent()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition" title="Add a new tile">＋ Add Tile</button>
+            <button onclick="addShortcut('header')" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition" title="Add a shortcut to launch any app or file">＋ Add Shortcut</button>
+            <span id="header-shortcuts" class="hdr-scroll" style="display:flex;gap:4px;align-items:center;min-width:0;overflow-x:auto;overflow-y:hidden"></span>
         </div>
         <div class="flex items-center gap-4">
             <div style="position:relative">
@@ -149,6 +150,25 @@
                 </div>
                 <div id="files-list" class="tile-content">
                     <p class="tile-placeholder">Loading recent files…</p>
+                </div>
+            </div></div>
+        </div>
+
+        <!-- Shortcuts -->
+        <div class="grid-stack-item" gs-id="shortcuts" gs-w="2" gs-h="3" gs-x="2" gs-y="6" gs-min-w="2" gs-min-h="2" data-workspace="dashboard">
+            <div class="grid-stack-item-content"><div class="tile" data-agent="shortcuts">
+                <div class="tile-header drag-handle">
+                    <div class="tile-title">
+                        <span class="tile-icon" style="background:rgba(129,140,248,0.15);color:#818cf8">🚀</span>
+                        <h2>Shortcuts</h2>
+                    </div>
+                    <span style="display:flex;gap:4px">
+                        <button id="add-cli-btn" onclick="addCopilotShortcut()" class="btn-sm" title="Add a Copilot CLI shortcut (resume or start a session)">⌨️ CLI</button>
+                        <button onclick="addShortcut('tile')" class="btn-sm" title="Add a shortcut to launch any app or file">＋ Add</button>
+                    </span>
+                </div>
+                <div id="shortcuts-list" class="tile-content">
+                    <p class="tile-placeholder">No shortcuts yet — click ＋ Add to pin an app or file</p>
                 </div>
             </div></div>
         </div>
@@ -356,6 +376,6 @@
     <div id="toast" class="toast hidden"></div>
 
     <script src="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-all.js"></script>
-    <script src="/static/app.js?v=20260624b"></script>
+    <script src="/static/app.js?v=20260626i"></script>
 </body>
 </html>

@@ -7,6 +7,7 @@ Teams uses device code flow with the pre-registered Graph PowerShell SDK app.
 import json
 import logging
 import os
+import time
 
 import msal
 
@@ -28,6 +29,12 @@ _TEAMS_APP_FILE = os.path.join(os.path.dirname(__file__), "..", ".teams_app_id.j
 
 # Pending device code flow (in-memory, one at a time)
 _pending_device_flow: dict | None = None
+
+# Short-lived cache for the silent Teams token result (token or None) so the
+# frequently-polled /auth/status endpoint doesn't refresh over the network each call.
+_TEAMS_TOKEN_TTL = 300  # seconds
+_teams_token_cache: str | None = None
+_teams_token_cache_ts: float = 0.0
 _pending_app_name: str | None = None
 _candidate_index: int = 0
 
@@ -73,19 +80,31 @@ def _teams_app(cache: msal.SerializableTokenCache | None = None, client_id: str 
 
 
 def get_teams_token_silent() -> str | None:
-    """Try to get a Teams/Graph token from the MSAL cache (refresh if needed)."""
+    """Try to get a Teams/Graph token from the MSAL cache (refresh if needed).
+
+    Result is cached in-memory for a short TTL so /auth/status (polled on every
+    page load) doesn't pay an MSAL silent-refresh network round-trip each call,
+    which could take ~10s+ and stall the sign-in indicator.
+    """
+    global _teams_token_cache, _teams_token_cache_ts
+    now = time.monotonic()
+    if _teams_token_cache_ts and (now - _teams_token_cache_ts) < _TEAMS_TOKEN_TTL:
+        return _teams_token_cache
     try:
         cache = _load_teams_cache()
         app = _teams_app(cache)
         accounts = app.get_accounts()
         if not accounts:
+            _teams_token_cache, _teams_token_cache_ts = None, now
             return None
         result = app.acquire_token_silent(_TEAMS_SCOPES, account=accounts[0])
         _save_teams_cache(cache)
         if result and "access_token" in result:
-            return result["access_token"]
+            _teams_token_cache, _teams_token_cache_ts = result["access_token"], now
+            return _teams_token_cache
     except Exception as e:
         logger.debug(f"Teams silent token failed: {e}")
+    _teams_token_cache, _teams_token_cache_ts = None, now
     return None
 
 
@@ -146,6 +165,9 @@ def complete_teams_device_flow() -> str | None:
     if "access_token" in result:
         _save_teams_cache(cache)
         _save_teams_client_id(name, client_id)
+        # Refresh the silent-token cache so /auth/status reflects sign-in at once.
+        global _teams_token_cache, _teams_token_cache_ts
+        _teams_token_cache, _teams_token_cache_ts = result["access_token"], time.monotonic()
         logger.info(f"Teams authentication successful via {name}")
         return result["access_token"]
     
