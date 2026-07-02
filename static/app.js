@@ -2728,6 +2728,42 @@ async function addShortcut(source = 'tile') {
     showToast('Shortcut added');
 }
 
+// Adds a shortcut to a website or Power BI report (any URL). Unlike file
+// shortcuts, there's no native picker — the user types/pastes a URL. Launching
+// posts the URL to /api/launcher/open, which opens it in the default browser.
+async function addUrlShortcut(source = 'tile') {
+    let url = (prompt('Enter a website or Power BI report URL:', 'https://') || '').trim();
+    if (!url || url === 'https://') return;  // cancelled / empty
+    // Assume https if the user omitted a scheme (e.g. pasted "app.powerbi.com/…").
+    if (!/^[a-zA-Z][a-zA-Z0-9+.\-]*:\/\//.test(url) && !/^[a-zA-Z][a-zA-Z0-9+.\-]*:/.test(url)) {
+        url = 'https://' + url;
+    }
+
+    let host = url;
+    try { host = new URL(url).hostname.replace(/^www\./, ''); } catch { /* keep raw */ }
+    const isPbi = /powerbi\.com|\.pbix?$/i.test(url);
+    const label = (prompt('Name this shortcut:', host) || '').trim();
+    if (!label) return;
+
+    const defaultEmoji = isPbi ? '📊' : '🔗';
+    const emoji = (prompt(`Optional emoji (leave blank for ${defaultEmoji}):`, '') || '').trim() || defaultEmoji;
+
+    const where = (prompt(
+        'Show this shortcut where?\n  H = header bar\n  T = tile\n  B = both',
+        source === 'header' ? 'H' : 'T'
+    ) || '').trim().toUpperCase();
+    if (!where) return;
+    const header = where.startsWith('H') || where.startsWith('B');
+    const tile = where.startsWith('T') || where.startsWith('B');
+    if (!header && !tile) { showToast('Enter H, T, or B'); return; }
+
+    const list = _getShortcuts();
+    list.push({ id: 'sc-' + Date.now(), label, emoji, icon: '', path: url, kind: 'url', header, tile });
+    _saveShortcuts(list);
+    renderShortcuts();
+    showToast('Shortcut added');
+}
+
 // Adds a special "Copilot CLI" shortcut. Unlike file shortcuts, launching it
 // opens the session picker (launchCopilotCLI) so the user can resume a session.
 // Only one may exist at a time; the ⌨️ CLI add button hides while it's present.
@@ -2834,7 +2870,7 @@ function renderShortcuts() {
             tile.innerHTML = '<p class="tile-placeholder">No shortcuts yet — click ＋ Add to pin an app or file</p>';
         } else {
             tile.innerHTML = tileList.map(s => `
-                <div class="mail-item" style="display:flex;align-items:center;gap:8px">
+                <div class="mail-item sc-row" data-sc-id="${s.id}" style="display:flex;align-items:center;gap:8px">
                     <button onclick="launchShortcut('${s.id}')" title="${_escHtml(tipOf(s))}"
                         style="flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;border:none;color:#e0e0e0;cursor:pointer;text-align:left;padding:0">
                         <span style="font-size:1.1rem;flex-shrink:0;display:inline-flex">${iconHtml(s, 20)}</span>
@@ -2846,9 +2882,74 @@ function renderShortcuts() {
                     <button onclick="removeShortcut('${s.id}','tile');event.stopPropagation()" title="Remove from tile"
                         style="background:none;border:none;color:#666;cursor:pointer;font-size:0.8rem;flex-shrink:0;padding:2px 3px"
                         onmouseover="this.style.color='#f87171'" onmouseout="this.style.color='#666'">✕</button>
+                    <span class="sc-drag-handle" title="Drag to reorder"
+                        style="cursor:grab;color:#666;flex-shrink:0;padding:2px 3px;font-size:0.9rem;user-select:none"
+                        onmouseover="this.style.color='#e0e0e0'" onmouseout="this.style.color='#666'">☰</span>
                 </div>`).join('');
+            _wireShortcutDrag(tile);
         }
     }
+}
+
+// Moves shortcut `draggedId` to sit just before/after `targetId` in the master
+// list, then persists + re-renders. Operating on the full list (by the target's
+// real position) keeps header-only shortcuts correctly interleaved even though
+// the tile only shows tile-flagged ones.
+function _reorderShortcut(draggedId, targetId, placeBefore) {
+    if (!draggedId || !targetId || draggedId === targetId) return;
+    const list = _getShortcuts();
+    const from = list.findIndex(s => s.id === draggedId);
+    if (from === -1) return;
+    const [moved] = list.splice(from, 1);
+    let to = list.findIndex(s => s.id === targetId);
+    if (to === -1) { list.splice(from, 0, moved); return; }
+    if (!placeBefore) to += 1;
+    list.splice(to, 0, moved);
+    _saveShortcuts(list);
+    renderShortcuts();
+}
+
+// Wires HTML5 drag-and-drop reordering onto the shortcut rows in `container`.
+// Dragging is initiated only from the ☰ handle so the row's launch/rename/remove
+// buttons stay clickable.
+function _wireShortcutDrag(container) {
+    let draggedId = null;
+    container.querySelectorAll('.sc-row').forEach(row => {
+        const handle = row.querySelector('.sc-drag-handle');
+        if (handle) {
+            // Only allow the drag gesture to start from the handle.
+            handle.addEventListener('mousedown', () => { row.setAttribute('draggable', 'true'); });
+            handle.addEventListener('mouseup', () => { row.removeAttribute('draggable'); });
+        }
+        row.addEventListener('dragstart', (e) => {
+            draggedId = row.dataset.scId;
+            e.dataTransfer.effectAllowed = 'move';
+            try { e.dataTransfer.setData('text/plain', draggedId); } catch {}
+            row.style.opacity = '0.4';
+        });
+        row.addEventListener('dragend', () => {
+            row.style.opacity = '';
+            row.removeAttribute('draggable');
+            container.querySelectorAll('.sc-row').forEach(r => { r.style.borderTop = ''; r.style.borderBottom = ''; });
+        });
+        row.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            const rect = row.getBoundingClientRect();
+            const before = (e.clientY - rect.top) < rect.height / 2;
+            row.style.borderTop = before ? '2px solid #60a5fa' : '';
+            row.style.borderBottom = before ? '' : '2px solid #60a5fa';
+        });
+        row.addEventListener('dragleave', () => { row.style.borderTop = ''; row.style.borderBottom = ''; });
+        row.addEventListener('drop', (e) => {
+            e.preventDefault();
+            const rect = row.getBoundingClientRect();
+            const before = (e.clientY - rect.top) < rect.height / 2;
+            const targetId = row.dataset.scId;
+            const dragId = draggedId || (e.dataTransfer && e.dataTransfer.getData('text/plain'));
+            _reorderShortcut(dragId, targetId, before);
+        });
+    });
 }
 
 async function refreshFiles() {

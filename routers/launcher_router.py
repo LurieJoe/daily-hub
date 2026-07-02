@@ -8,6 +8,7 @@ keeping the shared app empty of any individual's shortcuts.
 
 import asyncio
 import os
+import re
 import subprocess
 import logging
 
@@ -81,7 +82,19 @@ def _icon_sync(path: str) -> str:
         return ""
 
 
+# Matches a URI scheme prefix like "https://", "http://", or a custom app
+# scheme such as "ms-powerbi:" — used to distinguish web/app links (which have
+# no on-disk path) from local files/apps. Requires a 2+ character scheme name so
+# a Windows drive letter ("C:\...") is never mistaken for a URL.
+_URL_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.\-]+://|^[a-zA-Z][a-zA-Z0-9+.\-]+:(?![\\/])")
+
+
 def _launch_sync(path: str) -> None:
+    # URLs / custom app schemes (websites, Power BI reports, etc.) don't exist on
+    # disk — hand them straight to the default handler (browser / protocol app).
+    if _URL_SCHEME_RE.match(path) and not os.path.exists(path):
+        os.startfile(path)  # noqa: S606 — opens URL with the default browser
+        return
     if not os.path.exists(path):
         raise FileNotFoundError(path)
     os.startfile(path)  # noqa: S606 — opens with the user's default handler
