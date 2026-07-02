@@ -47,8 +47,6 @@ async function checkAuth() {
             statusEl.classList.add('text-green-300');
         }
         btnEl.classList.add('hidden');
-        loadAllData();
-        connectSSE();
     } catch (e) {
         console.error('Auth check failed:', e);
     }
@@ -1278,7 +1276,8 @@ function connectSSE() {
     eventSource = new EventSource('/api/events');
 
     eventSource.addEventListener('update', (e) => {
-        const data = JSON.parse(e.data);
+        let data;
+        try { data = JSON.parse(e.data); } catch { return; }
         // Only show toast when genuinely new items arrive (not read/unread changes)
         if (data.new_count && data.new_count > 0) {
             showToast(`${data.agent}: ${data.new_count} new item(s)`);
@@ -1288,7 +1287,12 @@ function connectSSE() {
     });
 
     eventSource.addEventListener('error', (e) => {
-        const data = JSON.parse(e.data);
+        // This listener also receives the native EventSource connection-error
+        // event (e.g. during a server restart), which carries no data. Only
+        // parse when the server actually sent an application "error" event.
+        if (!e || !e.data) return;
+        let data;
+        try { data = JSON.parse(e.data); } catch { return; }
         console.warn('Agent error:', data);
     });
 
@@ -1513,42 +1517,54 @@ function _applyWorkspaceAndRestore(ws) {
         }
     } catch (e) { /* use defaults */ }
 
-    // Show/hide tiles and set positions in a single batch
-    grid.batchUpdate();
-    document.querySelectorAll('.grid-stack-item[data-workspace]').forEach(el => {
-        const tileWsList = el.dataset.workspace.split(',').map(s => s.trim());
-        if (tileWsList.includes(ws)) {
-            el.style.display = '';
-            const id = el.getAttribute('gs-id');
-            const p = id && posMap[id];
-            if (p) {
-                grid.update(el, { x: p.x, y: Math.max(0, p.y), w: p.w || 2, h: p.h || 2, noMove: false, noResize: false });
-            } else {
-                grid.update(el, { noMove: false, noResize: false });
-            }
-        } else {
-            el.style.display = 'none';
-        }
-    });
-    grid.commit();
-}
+    // Show/hide tiles and set positions in a single batch.
+    //
+    // Tiles that belong to *other* workspaces must be fully DETACHED from the
+    // GridStack engine (not merely display:none). GridStack keeps a display:none
+    // widget's node in its engine at its last cell, so a hidden tile that was
+    // moved to the top rows in another workspace would still occupy those cells
+    // here — colliding with the tiles we're restoring and shoving them down
+    // (e.g. Recent Files dropping a few rows on every Skills→Dashboard switch).
+    // removeWidget(el, false) drops the engine node but keeps the DOM element,
+    // and makeWidget() re-attaches it (reading its gs-* attributes) on return.
+    const allTiles = [...document.querySelectorAll('.grid-stack-item[data-workspace]')];
+    const isMember = el => el.dataset.workspace.split(',').map(s => s.trim()).includes(ws);
 
-function _applyWorkspace(ws) {
-    // Update button active states
-    document.querySelectorAll('.ws-btn').forEach(btn => {
-        btn.classList.toggle('ws-active', btn.dataset.ws === ws);
-    });
-    if (!grid) return;
     grid.batchUpdate();
-    document.querySelectorAll('.grid-stack-item[data-workspace]').forEach(el => {
-        const tileWsList = el.dataset.workspace.split(',').map(s => s.trim());
-        if (tileWsList.includes(ws)) {
-            el.style.display = '';
-            grid.update(el, { noMove: false, noResize: false });
-        } else {
+
+    // Pass 1: fully DETACH every non-member from the engine (keep its DOM node).
+    // This must happen BEFORE we re-attach members, otherwise a lingering
+    // non-member node (e.g. a skill tile parked in the top rows) would still
+    // occupy those cells and collide with the member we're placing, shoving it
+    // down a few rows on every switch.
+    allTiles.forEach(el => {
+        if (!isMember(el)) {
+            if (el.gridstackNode) grid.removeWidget(el, false);
             el.style.display = 'none';
         }
     });
+
+    // Pass 2: re-attach / reposition members at their saved cells.
+    allTiles.forEach(el => {
+        if (!isMember(el)) return;
+        const id = el.getAttribute('gs-id');
+        const p = id && posMap[id];
+        // Seed the saved position onto the element's attributes so a re-attach
+        // via makeWidget() lands it directly in the right cell.
+        if (p) {
+            el.setAttribute('gs-x', p.x);
+            el.setAttribute('gs-y', Math.max(0, p.y));
+            el.setAttribute('gs-w', p.w || 2);
+            el.setAttribute('gs-h', p.h || 2);
+        }
+        el.style.display = '';
+        if (!el.gridstackNode) {
+            grid.makeWidget(el);
+        } else if (p) {
+            grid.update(el, { x: p.x, y: Math.max(0, p.y), w: p.w || 2, h: p.h || 2, noMove: false, noResize: false });
+        }
+    });
+
     grid.commit();
 }
 
@@ -1596,7 +1612,10 @@ function _showWsDropdown(gridItem, anchorBtn) {
             const wsVal = selected.join(',');
             gridItem.dataset.workspace = wsVal;
             _saveWsAssignment(id, wsVal);
-            _applyWorkspace(_currentWorkspace);
+            // Route through the detach-aware restorer so a tile removed from the
+            // current workspace is fully detached (not just hidden), avoiding the
+            // lingering-node collision that shoves other tiles down.
+            _applyWorkspaceAndRestore(_currentWorkspace);
         });
         lbl.appendChild(cb);
         lbl.appendChild(document.createTextNode(ws.label));
@@ -2140,8 +2159,12 @@ document.addEventListener('DOMContentLoaded', () => {
     initGrid();
     addCloseButtons();
     restoreMinimizedState();
+    // Load tile data and open the event stream immediately — do NOT wait for
+    // the sign-in indicator (/auth/status), which can be slow on a cold cache.
+    // The auth check runs in parallel and only updates the toolbar indicator.
+    loadAllData();
+    connectSSE();
     checkAuth();
-    refreshFiles();
     renderShortcuts();
 
     // Auto-refresh when returning from sleep/lock/tab switch
@@ -2162,12 +2185,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // ─── Today Tile ───────────────────────────────────────────
 
-async function refreshToday() {
+async function refreshToday(forcePrep = false) {
     const content = document.getElementById('today-content');
     content.innerHTML = '<p class="tile-placeholder" style="animation:pulse 1.5s infinite">Loading today\'s command center...</p>';
     
     try {
-        const resp = await fetch('/api/outlook/today');
+        const resp = await fetch(`/api/outlook/today${forcePrep ? '?force_prep=1' : ''}`);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
         renderToday(data);
@@ -2314,7 +2337,23 @@ function renderToday(data) {
     
     // 4. Next Workday Prep (dynamic day name)
     const nextWorkdayName = data.next_workday_name || 'Tomorrow';
-    if (data.next_workday_prep && data.next_workday_prep.length > 0) {
+    const oof = data.next_workday_oof;
+    if (oof && oof.is_oof && oof.prep_skipped) {
+        // User is Out of Office next workday — offer "Prep anyway" instead of
+        // auto-generating prep for a day off.
+        const reason = oof.reason ? escHtml(oof.reason) : 'Out of Office';
+        const body = oof.has_meetings
+            ? `You have meetings on the calendar that day (e.g. a customer meeting or conference), so there may still be something to prep.`
+            : `Nothing on the calendar to prep — but you can generate prep anyway if you like.`;
+        const oofHtml = `
+            <div style="padding:10px;background:rgba(96,165,250,0.08);border-radius:6px">
+                <div style="font-size:0.85rem;color:#e5e7eb;margin-bottom:4px">🏖️ You're marked <strong>Out of Office</strong> — <span style="color:#93c5fd">${reason}</span></div>
+                <div style="font-size:0.75rem;color:#9ca3af;margin-bottom:10px">${body}</div>
+                <button onclick="refreshToday(true)" class="btn-sm btn-primary">📋 Prep for ${escHtml(nextWorkdayName)} anyway</button>
+            </div>
+        `;
+        sections.push(makeCollapsible(`🏖️ ${nextWorkdayName}: Out of Office`, '#60a5fa', oofHtml));
+    } else if (data.next_workday_prep && data.next_workday_prep.length > 0) {
         const prepHtml = data.next_workday_prep.map(m => {
             const start = new Date(m.start);
             return `

@@ -214,10 +214,16 @@ async def dismiss_suggestion(message_id: str, req: DismissRequest | None = None)
 
 
 @router.get("/today")
-async def get_today_summary():
-    """Get comprehensive 'Today' summary — calendar, action items, follow-ups, prep."""
+async def get_today_summary(force_prep: bool = False):
+    """Get comprehensive 'Today' summary — calendar, action items, follow-ups, prep.
+
+    If the next workday is an Out-of-Office day, prep generation is skipped by
+    default (nothing to prep on a day off). The Today tile then offers a
+    "Prep anyway" action, which re-requests this endpoint with force_prep=True
+    (useful when the OOF is for a customer meeting or conference).
+    """
     from datetime import datetime
-    from agents.calendar_agent import get_today_calendar, get_next_workday_calendar, detect_conflicts
+    from agents.calendar_agent import get_today_calendar, get_next_workday_calendar, detect_conflicts, detect_oof_day, prep_candidates
     from agents.outlook_agent import get_recent_emails_for_action, get_sent_awaiting_reply, get_flagged_emails
     from agents.triage_engine import detect_action_needed, generate_meeting_prep, generate_top_priorities
     from agents.tasks_agent import get_tasks
@@ -239,6 +245,7 @@ async def get_today_summary():
             "yesterday_followups": {"sent_awaiting_reply": [], "flagged": []},
             "next_workday_prep": [],
             "next_workday_name": "Monday",
+            "next_workday_oof": None,
             "top_priorities": []
         }
     
@@ -268,13 +275,21 @@ async def get_today_summary():
         
         # Detect calendar conflicts
         calendar_conflicts = detect_conflicts(todays_meetings)
-        
+
+        # Detect an Out-of-Office block on the next workday. When OOF, skip prep
+        # by default — there's nothing to prep on a day off — but still surface
+        # the OOF so the tile can offer a "Prep anyway" action (force_prep=True)
+        # for cases where the OOF is a customer meeting or conference.
+        oof = detect_oof_day(next_workday_meetings)
+        real_next_workday_meetings = prep_candidates(next_workday_meetings)
+        skip_prep = bool(oof) and not force_prep
+
         # --- Phase 2: ALL AI calls in parallel ---
         # (priorities only needs raw meeting/email data, not AI-processed results)
         async def _noop():
             return []
 
-        prep_meetings = next_workday_meetings[:5]
+        prep_meetings = [] if skip_prep else real_next_workday_meetings[:5]
         prep_related = []
         for meeting in prep_meetings:
             related = [e for e in recent_emails if meeting.get('organizer', '').lower() in str(e.get('from', '')).lower()][:3]
@@ -325,6 +340,12 @@ async def get_today_summary():
             },
             "next_workday_prep": next_workday_prep,
             "next_workday_name": next_workday_name,
+            "next_workday_oof": {
+                "is_oof": bool(oof),
+                "reason": oof["subject"] if oof else None,
+                "has_meetings": len(real_next_workday_meetings) > 0,
+                "prep_skipped": skip_prep,
+            } if oof else None,
             "top_priorities": top_priorities
         }
         

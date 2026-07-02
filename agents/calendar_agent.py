@@ -233,3 +233,46 @@ def detect_conflicts(appointments: list[dict]) -> list[dict]:
                 continue
     
     return conflicts
+
+
+# Outlook BusyStatus values: 0=Free, 1=Tentative, 2=Busy, 3=OutOfOffice, 4=WorkingElsewhere
+_OOF_BUSY_STATUS = 3
+
+
+def detect_oof_day(appointments: list[dict]) -> dict | None:
+    """Detect whether the user is marked Out-of-Office for a day.
+
+    Looks for an appointment shown as Out of Office (busyStatus == 3) that is
+    either an all-day event or spans most of the workday (>= 6 hours) — the
+    typical shape of an OOF/vacation block. Returns a small descriptor of that
+    block, or None if the user is not OOF that day.
+    """
+    for a in appointments:
+        if a.get("busyStatus") != _OOF_BUSY_STATUS:
+            continue
+        if a.get("isAllDayEvent"):
+            return {"subject": a.get("subject") or "Out of Office", "allDay": True}
+        try:
+            start = datetime.fromisoformat(a["start"])
+            end = datetime.fromisoformat(a["end"])
+            if (end - start) >= timedelta(hours=6):
+                return {"subject": a.get("subject") or "Out of Office", "allDay": False}
+        except Exception:
+            continue
+    return None
+
+
+def prep_candidates(appointments: list[dict]) -> list[dict]:
+    """Filter to actual meetings worth prepping for.
+
+    Excludes all-day blocks and entries shown as Free (0) or Out of Office (3),
+    so an OOF/vacation banner is never itself treated as something to prep.
+    """
+    out = []
+    for a in appointments:
+        if a.get("isAllDayEvent"):
+            continue
+        if a.get("busyStatus") in (0, _OOF_BUSY_STATUS):
+            continue
+        out.append(a)
+    return out
