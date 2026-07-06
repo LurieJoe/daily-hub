@@ -1286,6 +1286,11 @@ function connectSSE() {
         if (data.agent === 'outlook') refreshOutlook();
     });
 
+    // Today's schedule changed (same-day meeting sent or received) — refresh Today tile
+    eventSource.addEventListener('today', () => {
+        refreshToday();
+    });
+
     eventSource.addEventListener('error', (e) => {
         // This listener also receives the native EventSource connection-error
         // event (e.g. during a server restart), which carries no data. Only

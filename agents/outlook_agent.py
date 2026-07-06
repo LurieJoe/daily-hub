@@ -165,19 +165,97 @@ def _check_conflicts(ns, start_time, end_time) -> list[dict]:
     return []
 
 
+def _today_calendar_fingerprint_sync() -> str:
+    """Compute a lightweight fingerprint of today's calendar.
+
+    Captures each of today's appointments by id/subject/start/end/response
+    status — enough to detect when a same-day meeting is added, removed, or
+    changes status. This covers both meetings the user *sends* (added to their
+    own calendar) and *receives* (Outlook auto-adds a tentative appointment).
+    Reads only scalar fields — no body parsing — to stay cheap on the poll loop.
+    """
+    import hashlib
+    from datetime import timedelta
+
+    with _com_apartment():
+        try:
+            ns = _get_outlook()
+            calendar = ns.GetDefaultFolder(9)  # 9 = olFolderCalendar
+            items = calendar.Items
+            items.Sort("[Start]")
+            items.IncludeRecurrences = True
+
+            today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+            tomorrow = today + timedelta(days=1)
+            filter_str = (
+                f"[Start] >= '{today.strftime('%m/%d/%Y')}' "
+                f"AND [Start] < '{tomorrow.strftime('%m/%d/%Y')}'"
+            )
+            filtered = items.Restrict(filter_str)
+
+            parts = []
+            for appt in filtered:
+                try:
+                    parts.append("|".join([
+                        str(appt.EntryID),
+                        str(appt.Subject or ""),
+                        str(appt.Start),
+                        str(appt.End),
+                        str(getattr(appt, "ResponseStatus", 0)),
+                    ]))
+                except Exception:
+                    continue
+
+            parts.sort()
+            return hashlib.md5("\n".join(parts).encode()).hexdigest()
+        except Exception as e:
+            logger.warning(f"[outlook] Today fingerprint error: {e}")
+            return ""
+
+
 class OutlookAgent(BaseAgent):
     name = "outlook"
     poll_interval = settings.OUTLOOK_POLL_INTERVAL
     requires_token = False  # COM-based — no Graph token needed
     _triage_running = False
 
+    def __init__(self):
+        super().__init__()
+        self._prev_today_fp: str | None = None
+
     async def poll(self, token: str) -> list[dict]:
         """Fetch recent unread emails from local Outlook, then triage in background."""
         items = await asyncio.to_thread(_poll_inbox_sync)
+        # Notify the UI if today's schedule changed (same-day meeting sent/received)
+        await self._check_today_change()
         # Kick off triage in background (non-blocking)
         if items and not self._triage_running:
             asyncio.create_task(self._run_triage(items))
         return items
+
+    async def _check_today_change(self) -> None:
+        """Broadcast a ``today`` SSE event when today's calendar changes.
+
+        Lets the Today tile refresh in near real time whenever a same-day
+        meeting request is sent or received, instead of waiting for the tile's
+        60s fallback poll.
+        """
+        try:
+            fp = await asyncio.to_thread(_today_calendar_fingerprint_sync)
+        except Exception as e:
+            logger.warning(f"[outlook] Today change check failed: {e}")
+            return
+        if not fp:
+            return
+        if self._prev_today_fp is not None and fp != self._prev_today_fp:
+            from agents.base import broadcast
+            await broadcast({
+                "agent": "outlook",
+                "type": "today",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            })
+            logger.info("[outlook] Today's schedule changed — refreshing Today tile")
+        self._prev_today_fp = fp
 
     async def _run_triage(self, emails: list[dict]):
         """Run AI triage in background — won't block the poll loop."""
