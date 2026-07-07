@@ -1699,6 +1699,12 @@ function initGrid() {
         }
     });
 
+    // Restore the Scratchpad tile if it was added
+    if (localStorage.getItem(SCRATCHPAD_ADDED_KEY) === '1'
+        && !document.querySelector('[gs-id="scratchpad"]')) {
+        addScratchpadTile(true);
+    }
+
     // Layout restore happens below, after workspace visibility is applied
 
     // Save layout only on real user gestures (drag/resize end), never on
@@ -1741,6 +1747,7 @@ function resetLayout() {
     localStorage.removeItem(_wsLayoutKey('skills'));
     localStorage.removeItem(ADDED_SKILLS_KEY);
     localStorage.removeItem(REMOVED_TILES_KEY);
+    localStorage.removeItem(SCRATCHPAD_ADDED_KEY);
     localStorage.removeItem(WS_ASSIGN_KEY);
     localStorage.removeItem(WS_KEY);
     // Clean up old single-layout key if present
@@ -1780,6 +1787,18 @@ function _renderSkillList(skills) {
     const removedTiles = JSON.parse(localStorage.getItem(REMOVED_TILES_KEY) || '[]');
     const query = (document.getElementById('add-agent-search').value || '').toLowerCase();
 
+    // Built-in addable tiles (not skills). Offer Scratchpad if not already added.
+    let builtinHtml = '';
+    const scratchpadOnGrid = !!document.querySelector('[gs-id="scratchpad"]');
+    const scratchpadMatches = !query || 'scratchpad notes note'.includes(query);
+    if (!scratchpadOnGrid && scratchpadMatches) {
+        builtinHtml = `
+        <div class="mail-item" style="cursor:pointer;padding:10px 12px" onclick="addScratchpadTile()">
+            <div style="font-weight:600;font-size:0.9rem;color:#818cf8">📝 Scratchpad</div>
+            <div style="font-size:0.75rem;color:#888;margin-top:2px">A quick note pad for meetings — add numbered notes, click to edit.</div>
+        </div>`;
+    }
+
     // Build removed-tile entries that match the search filter
     const removedHtml = removedTiles
         .filter(id => !query || (HARDCODED_TILES[id] || id).toLowerCase().includes(query))
@@ -1797,7 +1816,7 @@ function _renderSkillList(skills) {
         </div>
     `).join('');
 
-    const combined = removedHtml + skillsHtml;
+    const combined = builtinHtml + removedHtml + skillsHtml;
     listEl.innerHTML = combined || '<p class="tile-placeholder">No skills found</p>';
 }
 
@@ -1991,6 +2010,152 @@ function refreshSkillTile(skillName) {
     }
 }
 
+// ─── Scratchpad Tile ──────────────────────────────────────
+// A lightweight, addable note pad for jotting quick notes during meetings.
+// Notes persist client-side in localStorage; each note opens in an editable
+// pop-up. This is an addable tile (offered in the Add Tile modal), not a
+// default tile.
+const SCRATCHPAD_NOTES_KEY = 'daily-hub-scratchpad-notes';
+const SCRATCHPAD_ADDED_KEY = 'daily-hub-scratchpad-added';
+
+function _loadScratchpadNotes() {
+    try { return JSON.parse(localStorage.getItem(SCRATCHPAD_NOTES_KEY) || '[]'); }
+    catch { return []; }
+}
+
+function _saveScratchpadNotes(notes) {
+    localStorage.setItem(SCRATCHPAD_NOTES_KEY, JSON.stringify(notes));
+}
+
+function addScratchpadTile(isRestore) {
+    closeModal('add-agent-modal');
+    const gridEl = document.querySelector('.grid-stack');
+    const gsInstance = gridEl.gridstack;
+
+    if (document.querySelector('[gs-id="scratchpad"]')) {
+        if (!isRestore) showToast('Scratchpad already added');
+        return;
+    }
+
+    const tileHtml = `
+        <div class="grid-stack-item-content tile" data-agent="scratchpad">
+            <div class="tile-header drag-handle">
+                <div class="tile-title">
+                    <span class="tile-icon" style="background:rgba(129,140,248,0.15);color:#818cf8">📝</span>
+                    <h2>Scratchpad</h2>
+                </div>
+                <div class="flex gap-2">
+                    <button onclick="addScratchpadNote()" class="btn-sm" title="Add a note">＋ Add</button>
+                </div>
+            </div>
+            <div id="scratchpad-list" class="tile-content" style="overflow-y:auto;padding:8px 12px"></div>
+        </div>
+    `;
+
+    gsInstance.addWidget({
+        id: 'scratchpad',
+        w: 2,
+        h: 3,
+        content: tileHtml,
+        minW: 2,
+        minH: 2,
+    });
+
+    // Show in both workspaces, like skill tiles
+    const newEl = document.querySelector('[gs-id="scratchpad"]');
+    if (newEl) newEl.dataset.workspace = 'dashboard,skills';
+
+    localStorage.setItem(SCRATCHPAD_ADDED_KEY, '1');
+    renderScratchpadNotes();
+    addCloseButtons();
+
+    if (!isRestore) showToast('Added Scratchpad tile');
+}
+
+function renderScratchpadNotes() {
+    const list = document.getElementById('scratchpad-list');
+    if (!list) return;
+    const notes = _loadScratchpadNotes();
+    if (!notes.length) {
+        list.innerHTML = '<p class="tile-placeholder">No notes yet — click ＋ Add to jot something down</p>';
+        return;
+    }
+    list.innerHTML = notes.map((n, i) => {
+        const firstLine = (n.text || '').split('\n').find(l => l.trim()) || '';
+        const preview = firstLine.trim() || '(empty note)';
+        return `
+        <div class="mail-item" style="cursor:pointer;padding:8px 10px;display:flex;gap:8px;align-items:flex-start" onclick="openScratchpadNote('${escAttr(n.id)}')">
+            <span style="color:#818cf8;font-weight:600;flex-shrink:0">${i + 1}.</span>
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e0e0e0">${escHtml(preview)}</span>
+            <button onclick="event.stopPropagation();deleteScratchpadNoteById('${escAttr(n.id)}')" class="btn-sm" title="Delete note" style="flex-shrink:0;color:#f87171;padding:0 6px;line-height:1.4">✕</button>
+        </div>`;
+    }).join('');
+}
+
+function deleteScratchpadNoteById(id) {
+    if (!confirm('Delete this note?')) return;
+    const notes = _loadScratchpadNotes().filter(n => n.id !== id);
+    _saveScratchpadNotes(notes);
+    renderScratchpadNotes();
+    showToast('Note deleted');
+}
+
+function addScratchpadNote() {
+    const notes = _loadScratchpadNotes();
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const now = new Date().toISOString();
+    notes.push({ id, text: '', created: now, updated: now });
+    _saveScratchpadNotes(notes);
+    renderScratchpadNotes();
+    openScratchpadNote(id);
+}
+
+function openScratchpadNote(id) {
+    const notes = _loadScratchpadNotes();
+    const idx = notes.findIndex(n => n.id === id);
+    if (idx === -1) return;
+    window._scratchpadEditingId = id;
+    document.getElementById('scratchpad-edit-title').textContent = `📝 Note ${idx + 1}`;
+    const body = document.getElementById('scratchpad-edit-body');
+    body.value = notes[idx].text || '';
+    document.getElementById('scratchpad-edit-modal').classList.remove('hidden');
+    setTimeout(() => body.focus(), 0);
+}
+
+function updateScratchpadNoteLive() {
+    const id = window._scratchpadEditingId;
+    if (!id) return;
+    const notes = _loadScratchpadNotes();
+    const note = notes.find(n => n.id === id);
+    if (!note) return;
+    note.text = document.getElementById('scratchpad-edit-body').value;
+    note.updated = new Date().toISOString();
+    _saveScratchpadNotes(notes);
+}
+
+function saveScratchpadNote() {
+    updateScratchpadNoteLive();
+    closeScratchpadEdit();
+    showToast('Note saved');
+}
+
+function deleteScratchpadNote() {
+    const id = window._scratchpadEditingId;
+    if (!id) { closeScratchpadEdit(); return; }
+    if (!confirm('Delete this note?')) return;
+    const notes = _loadScratchpadNotes().filter(n => n.id !== id);
+    _saveScratchpadNotes(notes);
+    closeScratchpadEdit();
+    showToast('Note deleted');
+}
+
+function closeScratchpadEdit() {
+    renderScratchpadNotes();
+    closeModal('scratchpad-edit-modal');
+    window._scratchpadEditingId = null;
+}
+
+
 // ─── Tile Close Buttons ───────────────────────────────────
 function addCloseButtons() {
     document.querySelectorAll('.tile-header').forEach(header => {
@@ -2040,6 +2205,10 @@ function addCloseButtons() {
                     const addedSkills = JSON.parse(localStorage.getItem(ADDED_SKILLS_KEY) || '[]');
                     const filtered = addedSkills.filter(s => s.name !== skillName);
                     localStorage.setItem(ADDED_SKILLS_KEY, JSON.stringify(filtered));
+                } else if (id === 'scratchpad') {
+                    // Addable Scratchpad tile — clear its added flag so it won't restore.
+                    // Notes themselves are kept in localStorage in case it's re-added.
+                    localStorage.removeItem(SCRATCHPAD_ADDED_KEY);
                 } else if (id) {
                     // It's a hardcoded tile — track its removal
                     const removed = JSON.parse(localStorage.getItem(REMOVED_TILES_KEY) || '[]');

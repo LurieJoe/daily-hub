@@ -323,6 +323,25 @@
         </div>
     </div>
 
+    <!-- Scratchpad Note Modal -->
+    <div id="scratchpad-edit-modal" class="modal hidden" onclick="if(event.target===this)closeScratchpadEdit()">
+        <div class="modal-content" style="max-width:620px;max-height:85vh;display:flex;flex-direction:column">
+            <div class="flex justify-between items-center mb-4">
+                <h3 id="scratchpad-edit-title" class="text-lg font-semibold">📝 Note</h3>
+                <button onclick="closeScratchpadEdit()" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <textarea id="scratchpad-edit-body" class="modal-input resize-y" style="min-height:300px;flex:1" placeholder="Type your note…" oninput="updateScratchpadNoteLive()"></textarea>
+            <div class="flex justify-between items-center gap-2 mt-4">
+                <button type="button" onclick="deleteScratchpadNote()" class="btn-sm" style="color:#f87171">🗑 Delete</button>
+                <div class="flex gap-2">
+                    <button type="button" onclick="closeScratchpadEdit()" class="btn-sm" title="Notes save automatically as you type">Close</button>
+                    <button type="button" onclick="saveScratchpadNote()" class="btn-sm btn-primary">Save &amp; Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+
     <!-- Teams Send Confirmation Modal -->
     <div id="teams-send-confirm-modal" class="modal hidden" onclick="if(event.target===this)closeModal('teams-send-confirm-modal')">
         <div class="modal-content" style="max-width:500px;">
