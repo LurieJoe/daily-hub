@@ -2858,6 +2858,30 @@ async function browseFiles() {
 // Each shortcut carries independent `header`/`tile` placement flags.
 const SHORTCUTS_KEY = 'daily-hub-shortcuts';
 
+// The Power Apps brand logo, inlined as an SVG data URI so PowerApps URL
+// shortcuts render the real icon (not a stand-in emoji). A magenta→purple
+// rounded diamond matching the Power Apps mark.
+const POWERAPPS_ICON = 'data:image/svg+xml,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' +
+    '<defs><linearGradient id="pa" x1="0" y1="0" x2="1" y2="1">' +
+    '<stop offset="0" stop-color="#F35BA6"/>' +
+    '<stop offset="1" stop-color="#742774"/>' +
+    '</linearGradient></defs>' +
+    '<g transform="rotate(45 16 16)">' +
+    '<rect x="7" y="7" width="18" height="18" rx="4.5" fill="url(#pa)"/>' +
+    '<rect x="7" y="7" width="18" height="9" rx="4.5" fill="#ffffff" fill-opacity="0.16"/>' +
+    '</g></svg>'
+);
+
+// Whether a shortcut should render the Power Apps logo: a PowerApps URL with no
+// real extracted icon and no deliberately-chosen custom emoji (older shortcuts
+// carry the generic 🔗 or the interim 📱 default — both upgrade to the logo).
+function _usesPowerAppsIcon(s) {
+    if (!s || s.icon) return false;
+    if (!/powerapps\.(com|us)/i.test(s.path || '')) return false;
+    return !s.emoji || s.emoji === '🔗' || s.emoji === '📱';
+}
+
 function _getShortcuts() {
     try {
         const list = JSON.parse(localStorage.getItem(SHORTCUTS_KEY) || '[]');
@@ -2924,11 +2948,19 @@ async function addUrlShortcut(source = 'tile') {
     let host = url;
     try { host = new URL(url).hostname.replace(/^www\./, ''); } catch { /* keep raw */ }
     const isPbi = /powerbi\.com|\.pbix?$/i.test(url);
+    const isPowerApps = /powerapps\.(com|us)/i.test(url);
     const label = (prompt('Name this shortcut:', host) || '').trim();
     if (!label) return;
 
-    const defaultEmoji = isPbi ? '📊' : '🔗';
-    const emoji = (prompt(`Optional emoji (leave blank for ${defaultEmoji}):`, '') || '').trim() || defaultEmoji;
+    // PowerApps URLs default to the Power Apps logo (rendered from the URL, so
+    // no emoji is stored unless the user picks one to override it).
+    let emoji;
+    if (isPowerApps) {
+        emoji = (prompt('Optional emoji (leave blank for the Power Apps icon):', '') || '').trim();
+    } else {
+        const defaultEmoji = isPbi ? '📊' : '🔗';
+        emoji = (prompt(`Optional emoji (leave blank for ${defaultEmoji}):`, '') || '').trim() || defaultEmoji;
+    }
 
     const where = (prompt(
         'Show this shortcut where?\n  H = header bar\n  T = tile\n  B = both',
@@ -3020,10 +3052,14 @@ function renderShortcuts() {
     // Hide the ⌨️ CLI add button while a Copilot CLI shortcut already exists.
     const cliBtn = document.getElementById('add-cli-btn');
     if (cliBtn) cliBtn.style.display = list.some(s => s.kind === 'copilot-cli') ? 'none' : '';
-    // Icon markup: real extracted PNG if available, else the emoji fallback.
-    const iconHtml = (s, px) => s.icon
-        ? `<img src="${s.icon}" alt="" style="width:${px}px;height:${px}px;flex-shrink:0;vertical-align:middle">`
-        : `<span style="flex-shrink:0">${_escHtml(s.emoji)}</span>`;
+    // Icon markup: real extracted PNG if available; the Power Apps logo for
+    // PowerApps URL shortcuts (see _usesPowerAppsIcon); else the emoji fallback.
+    const iconHtml = (s, px) => {
+        const src = s.icon || (_usesPowerAppsIcon(s) ? POWERAPPS_ICON : '');
+        return src
+            ? `<img src="${src}" alt="" style="width:${px}px;height:${px}px;flex-shrink:0;vertical-align:middle">`
+            : `<span style="flex-shrink:0">${_escHtml(s.emoji)}</span>`;
+    };
     const tipOf = (s) => s.kind === 'copilot-cli' ? 'Copilot CLI — resume or start a session' : s.path;
 
     // Header buttons (right of Launch Copilot CLI)
