@@ -37,6 +37,15 @@ def _find_copilot_exe() -> str:
 
 
 COPILOT_EXE = _find_copilot_exe()
+
+# These headless triage calls only classify email text — they need no tools and no
+# browser. Explicitly disable the browser-launching MCP servers so a Chrome window
+# does not flash open and closed on every Outlook poll cycle.
+_NO_BROWSER_MCP = [
+    "--disable-mcp-server", "chrome-devtools",
+    "--disable-mcp-server", "playwright",
+]
+
 SESSION_STATE_DIR = Path.home() / ".copilot" / "session-state"
 LOG_FILE = Path(__file__).parent.parent / "triage_log.json"
 SUGGESTIONS_FILE = Path(__file__).parent.parent / "triage_suggestions.json"
@@ -269,7 +278,7 @@ Rules:
         sessions_before = set(SESSION_STATE_DIR.iterdir()) if SESSION_STATE_DIR.is_dir() else set()
 
         result = subprocess.run(
-            [COPILOT_EXE, "-p", prompt, "-s", "--output-format", "json"],
+            [COPILOT_EXE, "-p", prompt, "-s", "--output-format", "json", *_NO_BROWSER_MCP],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -428,7 +437,7 @@ Return ONLY the JSON array, no other text."""
 
     try:
         result = subprocess.run(
-            [COPILOT_EXE, "-p", prompt, "-s", "--output-format", "json"],
+            [COPILOT_EXE, "-p", prompt, "-s", "--output-format", "json", *_NO_BROWSER_MCP],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -527,7 +536,7 @@ Format as a simple bullet list with - prefix. Do not add a title or header.
 
     try:
         result = subprocess.run(
-            [COPILOT_EXE, "-p", prompt, "-s"],
+            [COPILOT_EXE, "-p", prompt, "-s", *_NO_BROWSER_MCP],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -620,7 +629,7 @@ Do not add a title or numbering. Just the 3 bullet points with - prefix."""
 
     try:
         result = subprocess.run(
-            [COPILOT_EXE, "-p", prompt, "-s"],
+            [COPILOT_EXE, "-p", prompt, "-s", *_NO_BROWSER_MCP],
             capture_output=True,
             text=True,
             encoding="utf-8",
