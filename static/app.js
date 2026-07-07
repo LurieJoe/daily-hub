@@ -1901,8 +1901,16 @@ function addSkillTile(skillName, description) {
             iconStyle: 'background:rgba(16,185,129,0.15);color:#34d399',
             iconSvg: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>',
         },
+        'intune-cxe-request-analyzer': {
+            title: 'Intune CxE Request Analyzer',
+            description: 'Triage the Intune CxE customer request queue in Dynamics 365 CRM.',
+            placeholder: 'Scope (optional): region or customer, e.g. EMEA, all, Yale',
+            launchLabel: '🚀 Triage Requests',
+            inputAsContext: true,
+            iconStyle: 'background:rgba(6,182,212,0.15);color:#22d3ee',
+            iconSvg: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2a1 1 0 01-.293.707L15 12.414V19a1 1 0 01-.293.707l-2 2A1 1 0 0111 21v-8.586L3.293 6.707A1 1 0 013 6V4z"/>',
+        },
         'meeting-to-fr': {
-            title: 'Extract FRs from Meeting Transcript',
             description: 'Extract Feature Requests from a meeting transcript.',
             placeholder: 'Paste transcript file path (C:\\Meetings\\Transcript.docx)',
             launchLabel: '🚀 Extract FRs',
