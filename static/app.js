@@ -3095,12 +3095,14 @@ function renderShortcuts() {
                         <span class="truncate" style="font-size:0.85rem">${_escHtml(s.label)}</span>
                     </button>
                     <button onclick="renameShortcut('${s.id}');event.stopPropagation()" title="Rename"
+                        class="sc-action"
                         style="background:none;border:none;color:#666;cursor:pointer;font-size:0.8rem;flex-shrink:0;padding:2px 3px"
                         onmouseover="this.style.color='#e0e0e0'" onmouseout="this.style.color='#666'">✎</button>
                     <button onclick="removeShortcut('${s.id}','tile');event.stopPropagation()" title="Remove from tile"
+                        class="sc-action"
                         style="background:none;border:none;color:#666;cursor:pointer;font-size:0.8rem;flex-shrink:0;padding:2px 3px"
                         onmouseover="this.style.color='#f87171'" onmouseout="this.style.color='#666'">✕</button>
-                    <span class="sc-drag-handle" title="Drag to reorder"
+                    <span class="sc-drag-handle sc-action" title="Drag to reorder"
                         style="cursor:grab;color:#666;flex-shrink:0;padding:2px 3px;font-size:0.9rem;user-select:none"
                         onmouseover="this.style.color='#e0e0e0'" onmouseout="this.style.color='#666'">☰</span>
                 </div>`).join('');
