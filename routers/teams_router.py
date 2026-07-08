@@ -392,8 +392,11 @@ async def chats():
         logger.info(f"[teams] ListChats returned type={type(data).__name__}, keys={list(data.keys()) if isinstance(data, dict) else 'N/A'}")
         raw_chats = data.get("chats", []) if isinstance(data, dict) else []
 
-        # Use existing contacts cache (instant) — refresh in background
-        contact_names = {ct["chat_id"]: ct["name"] for ct in _contacts_cache}
+        # Use existing contacts cache (instant) — refresh in background.
+        # Seed from the durable learned-names map first so 1:1 chats where I sent
+        # the last message still show the other person's name (not mine).
+        contact_names = dict(_known_chat_names)
+        contact_names.update({ct["chat_id"]: ct["name"] for ct in _contacts_cache})
         # Also build a quick inline map for chats where someone else sent last
         # (so 1:1 detection works even on first load before contacts cache fills)
         for chat in raw_chats:
@@ -407,6 +410,7 @@ async def chats():
             from_name = (preview.get("from") or "").strip()
             if from_name and not _is_self(from_name):
                 contact_names[cid] = from_name
+                _known_chat_names[cid] = from_name
         # Fire-and-forget background refresh so chats return immediately
         asyncio.create_task(_build_contacts(raw_chats))
 
@@ -576,6 +580,10 @@ async def _search_fetch_messages(chat_id: str) -> dict:
                 if name and not _is_self(name):
                     person_name = name
                     logger.info(f"[teams] Found member: {person_name}")
+                    # Remember it so the chat list shows this person even on polls
+                    # where I sent the last message.
+                    if len(members_list) <= 2:
+                        _known_chat_names[chat_id] = person_name
                     break
         except Exception as e:
             logger.warning(f"[teams] ListChatMembers failed: {e}")
@@ -787,6 +795,12 @@ _contacts_cache_time: float = 0
 _CONTACTS_TTL = 600  # 10 minutes
 # Manually added names from UPN sends (upn → display_name) for immediate resolution
 _upn_send_names: dict[str, str] = {}
+# Durable {chat_id → other person's display name} for 1:1 chats. Unlike the
+# contacts cache (rebuilt every poll from current previews), this accumulates and
+# never drops a learned name, so a 1:1 chat still shows the other person even on
+# polls where *I* sent the last message (otherwise the title would fall back to
+# my own name or a generic "Chat").
+_known_chat_names: dict[str, str] = {}
 
 
 async def _build_contacts(raw_chats: list[dict] | None = None) -> list[dict]:
@@ -830,6 +844,7 @@ async def _build_contacts(raw_chats: list[dict] | None = None) -> list[dict]:
         elif from_name.lower() not in seen_names:
             seen_names.add(from_name.lower())
             contacts.append({"name": from_name, "chat_id": cid})
+            _known_chat_names[cid] = from_name
 
     # Pass 2 removed — ListChatMessages calls take 30-65s each and monopolize
     # agency, blocking user-initiated message loads. Contacts with unknown names
@@ -845,26 +860,52 @@ async def _build_contacts(raw_chats: list[dict] | None = None) -> list[dict]:
 def _get_current_user_hints() -> tuple[str, str]:
     """Get current user's alias and display name from environment."""
     username = os.environ.get("USERNAME", "").lower()
-    # Try to get display name from Outlook COM (cached after first call)
-    if not hasattr(_get_current_user_hints, "_display_name"):
+    cached = getattr(_get_current_user_hints, "_display_name", "")
+    # Try to get display name from Outlook COM. Only cache a successful, non-empty
+    # result — otherwise a transient COM failure at startup (Outlook not ready yet)
+    # would poison the cache for the whole process lifetime and permanently break
+    # self-detection, making 1:1 chats show my own name as the title.
+    if not cached:
         try:
             import pythoncom, win32com.client
             pythoncom.CoInitialize()
-            ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
-            _get_current_user_hints._display_name = getattr(ns.CurrentUser, "Name", "").lower()
+            try:
+                ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
+                cached = getattr(ns.CurrentUser, "Name", "").lower()
+            finally:
+                pythoncom.CoUninitialize()
         except Exception:
-            _get_current_user_hints._display_name = ""
-    return username, _get_current_user_hints._display_name
+            cached = ""
+        if cached:
+            _get_current_user_hints._display_name = cached
+    return username, cached
 
 
 def _is_self(name: str) -> bool:
-    """Check if a name is the current user."""
-    n = name.lower()
+    """Check if a name is the current user.
+
+    Matches on the Outlook display name when available, and falls back to
+    alias/token heuristics so self-detection still works if the COM lookup is
+    temporarily unavailable (aliases are often a first-name fragment + surname,
+    e.g. "jolurie" for "Joe Lurie").
+    """
+    n = (name or "").strip().lower()
+    if not n:
+        return False
     alias, display = _get_current_user_hints()
-    if alias and alias in n:
-        return True
     if display and n == display:
         return True
+    compact = re.sub(r"[^a-z]", "", n)          # "joe lurie" -> "joelurie"
+    if display:
+        dcompact = re.sub(r"[^a-z]", "", display)
+        if compact and compact == dcompact:
+            return True
+    if alias:
+        if alias in n or alias in compact:
+            return True
+        parts = n.split()
+        if len(parts) >= 2 and alias.endswith(parts[-1]) and alias.startswith(parts[0][0]):
+            return True
     return False
 
 
