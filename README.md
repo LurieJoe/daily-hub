@@ -355,7 +355,32 @@ Teams chat works through **agency.exe**, a local MCP (Model Context Protocol) se
 
 ## Requirements
 
-- **Python 3.10+**
+- **Python 3.10+** (use the **64-bit / x64** build — see Troubleshooting if you're on a Windows ARM64 device)
 - **Microsoft Outlook** desktop app (must be running)
 - **agency.exe** for Teams chat (installed via GitHub Copilot CLI)
 - **GitHub Copilot CLI** for AI triage and skill tiles (optional but recommended)
+
+---
+
+## Troubleshooting
+
+### Windows ARM64: `cryptography` fails to build during setup
+
+If `setup.cmd` (or `pip install -r requirements.txt`) fails while **"Building wheel for cryptography"** with output mentioning `win-arm64` / `aarch64-pc-windows-msvc` and Rust/`rustup`, you're running the **ARM64 build of Python**.
+
+**Why:** `cryptography` (required by `msal`, which powers the Teams tile) does **not** publish a prebuilt Windows ARM64 wheel on PyPI. pip therefore tries to compile it from source, which needs a Rust and C++ toolchain — so the install fails.
+
+**Recommended fix — use x64 Python:** Uninstall the ARM64 build and install the regular **64-bit (x64 / AMD64)** Python from [python.org](https://www.python.org/downloads/windows/). Windows 11 on ARM runs x64 processes transparently under emulation, so pip downloads prebuilt wheels for **every** dependency — no Rust, no compiler — and **all default tiles (Outlook, Teams, Today, Files) work normally.** Then re-run `setup.cmd`.
+
+To confirm which build you have:
+
+```powershell
+python -c "import sysconfig; print(sysconfig.get_platform())"
+# win-arm64  -> ARM64 build (switch to x64)
+# win-amd64  -> x64 build (good)
+```
+
+**Alternative — compile from source:** Keep ARM64 Python but install [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools, then re-run setup. Slower and heavier; the x64 route above is simpler.
+
+> Note: the Teams tile also needs **agency.exe** (installed via GitHub Copilot CLI / WorkIQ). If setup reports `agency.exe not found`, install that separately — it's independent of the Python architecture issue above.
+

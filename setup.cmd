@@ -19,6 +19,30 @@ if errorlevel 1 (
     set "ERRORS=1"
 ) else (
     for /f "tokens=2" %%v in ('python --version 2^>^&1') do echo  OK: Python %%v
+    rem Detect ARM64 Python. The 'cryptography' dependency (pulled in by msal for
+    rem Teams auth) has no prebuilt Windows ARM64 wheel on PyPI, so pip tries to
+    rem compile it from source and fails without a Rust + C++ toolchain. Warn up
+    rem front with the fix so the user isn't left staring at a 55-line build crash.
+    set "PYPLAT="
+    for /f "delims=" %%p in ('python -c "import sysconfig;print(sysconfig.get_platform())" 2^>nul') do set "PYPLAT=%%p"
+    echo !PYPLAT! | findstr /i "arm64" >nul
+    if not errorlevel 1 (
+        echo.
+        echo  WARNING: You're running ARM64 Python ^(!PYPLAT!^).
+        echo           The 'cryptography' package ^(required for the Teams tile^) has no
+        echo           prebuilt Windows ARM64 wheel, so pip will try to build it from
+        echo           source and fail unless Rust and C++ build tools are installed.
+        echo.
+        echo    RECOMMENDED FIX: install the 64-bit ^(x64 / AMD64^) build of Python from
+        echo    python.org instead of the ARM64 build. It runs under Windows emulation
+        echo    and installs prebuilt wheels for everything - so ALL default tiles,
+        echo    including Teams, work with no compiler needed. Then re-run setup.cmd.
+        echo.
+        echo    Alternative: keep ARM64 Python but install Rust ^(https://rustup.rs^)
+        echo    and the Visual Studio C++ Build Tools, then re-run setup.cmd.
+        echo.
+        pause
+    )
 )
 
 :: ── 2. Check Outlook ─────────────────────────────────────
