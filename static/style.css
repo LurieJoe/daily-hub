@@ -710,19 +710,19 @@ header {
 }
 
 /* Header-bar shortcuts: hide the rename/remove buttons until the shortcut is
-   hovered or focused, matching the Shortcuts tile. Collapsing them (rather than
-   fading) keeps the pills flush; when collapsed the launch button gets fully
-   rounded so it reads as a single clean pill. Focus reveals them for keyboard
-   users. */
+   hovered, matching the Shortcuts tile. Hover-only (no :focus-within) so the
+   buttons collapse the instant the cursor leaves, rather than lingering while a
+   just-clicked button keeps focus. Collapsing (rather than fading) keeps the
+   pills flush; when collapsed the launch button gets fully rounded so it reads
+   as a single clean pill. */
 .hdr-sc .hdr-sc-action {
     display: none;
 }
-.hdr-sc:hover .hdr-sc-action,
-.hdr-sc:focus-within .hdr-sc-action {
+.hdr-sc:hover .hdr-sc-action {
     display: inline-flex;
     align-items: center;
 }
-.hdr-sc:not(:hover):not(:focus-within) .hdr-sc-launch {
+.hdr-sc:not(:hover) .hdr-sc-launch {
     border-top-right-radius: 0.375rem;
     border-bottom-right-radius: 0.375rem;
 }
