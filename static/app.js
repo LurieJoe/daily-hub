@@ -3066,16 +3066,16 @@ function renderShortcuts() {
     const header = document.getElementById('header-shortcuts');
     if (header) {
         header.innerHTML = list.filter(s => s.header).map(s => `
-            <span style="display:inline-flex;align-items:center;flex-shrink:0">
+            <span class="hdr-sc" style="display:inline-flex;align-items:center;flex-shrink:0">
                 <button onclick="launchShortcut('${s.id}')" title="${_escHtml(tipOf(s))}"
-                    class="bg-white/10 hover:bg-white/20 text-white pl-3 pr-2 py-1 rounded-l-md text-xs transition"
+                    class="hdr-sc-launch bg-white/10 hover:bg-white/20 text-white pl-3 pr-2 py-1 rounded-l-md text-xs transition"
                     style="display:inline-flex;align-items:center;gap:5px">
                     ${iconHtml(s, 14)} ${_escHtml(s.label)}
                 </button>
                 <button onclick="renameShortcut('${s.id}')" title="Rename"
-                    class="bg-white/10 hover:bg-white/20 px-1 py-1 text-xs transition" style="color:#aaa">✎</button>
+                    class="hdr-sc-action bg-white/10 hover:bg-white/20 px-1 py-1 text-xs transition" style="color:#aaa">✎</button>
                 <button onclick="removeShortcut('${s.id}','header')" title="Remove from header bar"
-                    class="bg-white/10 hover:bg-white/20 pl-1 pr-2 py-1 rounded-r-md text-xs transition"
+                    class="hdr-sc-action bg-white/10 hover:bg-white/20 pl-1 pr-2 py-1 rounded-r-md text-xs transition"
                     style="color:#aaa">✕</button>
             </span>`).join('');
     }
