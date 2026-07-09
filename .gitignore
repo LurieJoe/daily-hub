@@ -21,6 +21,7 @@ triage_stats.json
 triage_suggestions.json
 teams_test.json
 inbox_entries.db
+move_history.json
 
 # Docs build artifacts (large binaries — keep .excalidraw source files)
 docs/*.docx
