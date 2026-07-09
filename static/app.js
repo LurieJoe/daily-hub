@@ -3090,21 +3090,21 @@ function renderShortcuts() {
             tile.innerHTML = tileList.map(s => `
                 <div class="mail-item sc-row" data-sc-id="${s.id}" style="display:flex;align-items:center;gap:8px">
                     <button onclick="launchShortcut('${s.id}')" title="${_escHtml(tipOf(s))}"
-                        style="flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;border:none;color:#e0e0e0;cursor:pointer;text-align:left;padding:0">
+                        style="flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;border:none;color:var(--text-primary);cursor:pointer;text-align:left;padding:0">
                         <span style="font-size:1.1rem;flex-shrink:0;display:inline-flex">${iconHtml(s, 20)}</span>
                         <span class="truncate" style="font-size:0.85rem">${_escHtml(s.label)}</span>
                     </button>
                     <button onclick="renameShortcut('${s.id}');event.stopPropagation()" title="Rename"
                         class="sc-action"
-                        style="background:none;border:none;color:#666;cursor:pointer;font-size:0.8rem;flex-shrink:0;padding:2px 3px"
-                        onmouseover="this.style.color='#e0e0e0'" onmouseout="this.style.color='#666'">✎</button>
+                        style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:0.8rem;flex-shrink:0;padding:2px 3px"
+                        onmouseover="this.style.color='var(--text-primary)'" onmouseout="this.style.color='var(--text-muted)'">✎</button>
                     <button onclick="removeShortcut('${s.id}','tile');event.stopPropagation()" title="Remove from tile"
                         class="sc-action"
-                        style="background:none;border:none;color:#666;cursor:pointer;font-size:0.8rem;flex-shrink:0;padding:2px 3px"
-                        onmouseover="this.style.color='#f87171'" onmouseout="this.style.color='#666'">✕</button>
+                        style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:0.8rem;flex-shrink:0;padding:2px 3px"
+                        onmouseover="this.style.color='#f87171'" onmouseout="this.style.color='var(--text-muted)'">✕</button>
                     <span class="sc-drag-handle sc-action" title="Drag to reorder"
-                        style="cursor:grab;color:#666;flex-shrink:0;padding:2px 3px;font-size:0.9rem;user-select:none"
-                        onmouseover="this.style.color='#e0e0e0'" onmouseout="this.style.color='#666'">☰</span>
+                        style="cursor:grab;color:var(--text-muted);flex-shrink:0;padding:2px 3px;font-size:0.9rem;user-select:none"
+                        onmouseover="this.style.color='var(--text-primary)'" onmouseout="this.style.color='var(--text-muted)'">☰</span>
                 </div>`).join('');
             _wireShortcutDrag(tile);
         }

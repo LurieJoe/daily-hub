@@ -57,7 +57,7 @@
     --text-primary: #1a1a1a;
     --text-secondary: #333;
     --text-muted: #666;
-    --text-faint: #999;
+    --text-faint: #6b7280;
     --btn-bg: rgba(0,0,0,0.06);
     --btn-hover: rgba(0,0,0,0.1);
     --btn-text: #333;
@@ -96,7 +96,7 @@
     --text-primary: #1a1a1a;
     --text-secondary: #333;
     --text-muted: #666;
-    --text-faint: #999;
+    --text-faint: #6b7280;
     --btn-bg: rgba(124,58,237,0.08);
     --btn-hover: rgba(124,58,237,0.15);
     --btn-text: #333;
@@ -139,7 +139,7 @@
     --text-primary: #1a1a1a;
     --text-secondary: #333;
     --text-muted: #666;
-    --text-faint: #999;
+    --text-faint: #6b7280;
     --btn-bg: rgba(5,150,105,0.08);
     --btn-hover: rgba(5,150,105,0.15);
     --btn-text: #333;
@@ -182,7 +182,7 @@
     --text-primary: #1a1a1a;
     --text-secondary: #333;
     --text-muted: #666;
-    --text-faint: #999;
+    --text-faint: #6b7280;
     --btn-bg: rgba(217,119,6,0.08);
     --btn-hover: rgba(217,119,6,0.15);
     --btn-text: #333;
@@ -225,7 +225,7 @@
     --text-primary: #1a1a1a;
     --text-secondary: #333;
     --text-muted: #666;
-    --text-faint: #999;
+    --text-faint: #6b7280;
     --btn-bg: rgba(20,184,210,0.08);
     --btn-hover: rgba(20,184,210,0.15);
     --btn-text: #333;
@@ -268,7 +268,7 @@
     --text-primary: #1a1a1a;
     --text-secondary: #333;
     --text-muted: #666;
-    --text-faint: #999;
+    --text-faint: #6b7280;
     --btn-bg: rgba(176,44,176,0.08);
     --btn-hover: rgba(176,44,176,0.15);
     --btn-text: #333;
@@ -311,7 +311,7 @@
     --text-primary: #1a1a1a;
     --text-secondary: #333;
     --text-muted: #666;
-    --text-faint: #999;
+    --text-faint: #6b7280;
     --btn-bg: rgba(196,36,68,0.08);
     --btn-hover: rgba(196,36,68,0.15);
     --btn-text: #333;
@@ -591,7 +591,7 @@ header {
 .inbox-zero .headline {
     font-size: 0.95rem;
     font-weight: 600;
-    color: var(--text-main, #e5e7eb);
+    color: var(--text-primary);
 }
 .inbox-zero .subtext {
     font-size: 0.8rem;
