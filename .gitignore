@@ -10,6 +10,8 @@ build/
 # Environment & secrets
 .env
 .token_cache.json
+.teams_token_cache.json
+.teams_app_id.json
 
 # Runtime data (generated at runtime)
 daily-hub.log
