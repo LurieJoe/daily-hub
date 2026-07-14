@@ -1109,7 +1109,7 @@ async function showChannelPost(idx) {
             </div>
             <div style="color:var(--text-primary);font-size:0.85rem;margin-top:4px">${escHtml(it.body || '')}</div>
         </div>`;
-    body.innerHTML = header + `<div style="max-height:340px;overflow-y:auto"><p class="tile-placeholder" style="padding:16px;text-align:center;animation:pulse 1.5s infinite">Loading replies…</p></div>`;
+    body.innerHTML = header + `<div><p class="tile-placeholder" style="padding:16px;text-align:center;animation:pulse 1.5s infinite">Loading replies…</p></div>`;
     modal.classList.remove('hidden');
     let repliesHtml = '';
     try {
@@ -1135,8 +1135,8 @@ async function showChannelPost(idx) {
         repliesHtml = `<p style="color:#f87171;font-size:0.8rem;padding:8px">Failed to load replies</p>`;
     }
     body.innerHTML = header +
-        `<div style="max-height:340px;overflow-y:auto">${repliesHtml}</div>` +
-        `<div style="margin-top:12px;display:flex;gap:8px">
+        `<div>${repliesHtml}</div>` +
+        `<div style="margin-top:12px;display:flex;gap:8px;position:sticky;bottom:-24px;background:var(--tile-bg);padding:8px 0">
             <input type="text" id="channel-reply-input" placeholder="Reply in channel…" class="modal-input" style="margin:0;flex:1"
                    autocomplete="off" onkeydown="if(event.key==='Enter'){sendChannelReply(${idx});}">
             <button onclick="sendChannelReply(${idx})" class="btn-sm btn-primary">Reply</button>
