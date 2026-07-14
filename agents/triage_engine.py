@@ -38,13 +38,47 @@ def _find_copilot_exe() -> str:
 
 COPILOT_EXE = _find_copilot_exe()
 
-# These headless triage calls only classify email text — they need no tools and no
-# browser. Explicitly disable the browser-launching MCP servers so a Chrome window
-# does not flash open and closed on every Outlook poll cycle.
-_NO_BROWSER_MCP = [
-    "--disable-mcp-server", "chrome-devtools",
-    "--disable-mcp-server", "playwright",
-]
+# These headless triage calls only classify email text — they need no tools at all.
+# We disable every *local* MCP server (the ones Copilot CLI launches as a subprocess)
+# so that on each Outlook poll we don't:
+#   - flash a Chrome window open/closed (e.g. chrome-devtools, playwright), and
+#   - fetch packages from a public registry — an npx `@latest` server hits
+#     registry.npmjs.org (which some orgs block via a network-protection policy,
+#     e.g. "[TE] NPM URL Block", producing a Windows Security popup); a uvx server
+#     hits PyPI. Both are pure overhead for text-only triage.
+# The list is derived dynamically from each user's ~/.copilot/mcp-config.json so it
+# works regardless of which local servers a given user has configured. Remote (http)
+# MCP servers are left alone — they spawn nothing locally.
+_MCP_CONFIG_FILE = Path.home() / ".copilot" / "mcp-config.json"
+
+
+def _build_disable_local_mcp_flags() -> list[str]:
+    """Return `--disable-mcp-server <name>` flags for every local MCP server.
+
+    A server is "local" (spawns a subprocess) if its type is local/stdio or it
+    declares a `command` (e.g. npx/uvx). Remote http servers are left enabled.
+    Fails safe: on any read/parse error, returns an empty list.
+    """
+    flags: list[str] = []
+    try:
+        cfg = json.loads(_MCP_CONFIG_FILE.read_text(encoding="utf-8"))
+    except Exception as e:
+        logger.warning("Could not read MCP config for triage disable list: %s", e)
+        return flags
+    for name, spec in (cfg.get("mcpServers") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        stype = (spec.get("type") or "").lower()
+        is_local = stype in ("local", "stdio") or "command" in spec
+        if is_local:
+            flags += ["--disable-mcp-server", name]
+    return flags
+
+
+# Computed once at import; the config rarely changes within a server run.
+_NO_BROWSER_MCP = _build_disable_local_mcp_flags()
+logger.info("Triage will disable %d local MCP server(s): %s",
+            len(_NO_BROWSER_MCP) // 2, _NO_BROWSER_MCP[1::2])
 
 SESSION_STATE_DIR = Path.home() / ".copilot" / "session-state"
 LOG_FILE = Path(__file__).parent.parent / "triage_log.json"
