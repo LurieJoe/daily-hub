@@ -1520,6 +1520,7 @@ class AutoreplyConfigRequest(BaseModel):
     persona: str | None = None
     triggers: dict | None = None
     per_channel: dict | None = None
+    per_channel_voice: dict | None = None
 
 
 class ChannelDraftRequest(BaseModel):
@@ -1591,7 +1592,7 @@ async def channel_draft(req: ChannelDraftRequest):
     text = await channel_autoreply.generate_draft({
         "channel_name": req.channel_name or "", "team_name": req.team_name or "",
         "post_from": req.post_from or "", "post_body": req.post_body,
-        "replies": replies, "persona": cfg.get("persona", "as_me"),
+        "replies": replies, "persona": channel_autoreply.effective_persona(cfg, req.channel_id),
     })
     if not text:
         return {"ok": True, "draft": "", "declined": True}

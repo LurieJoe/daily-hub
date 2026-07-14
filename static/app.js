@@ -1417,9 +1417,13 @@ function renderAutoreplyPanel() {
         const cur = (c.per_channel || {})[f.channel_id] || 'default';
         const opts = [['default', 'Default']].concat(_AR_MODES)
             .map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('');
+        const curV = (c.per_channel_voice || {})[f.channel_id] || 'default';
+        const voiceOpts = [['default', 'Default voice'], ['as_me', 'As me'], ['assistant', 'Assistant']]
+            .map(([v, l]) => `<option value="${v}" ${curV === v ? 'selected' : ''}>${l}</option>`).join('');
         return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0">
-            <span style="font-size:0.75rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(f.channel_name || 'channel')} <span style="color:var(--text-faint)">· ${escHtml(f.team_name || '')}</span></span>
-            <select data-ar-channel="${escAttr(f.channel_id)}" class="modal-input" style="width:150px;margin:0;font-size:0.72rem;padding:2px 4px">${opts}</select>
+            <span style="font-size:0.75rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${escHtml(f.channel_name || 'channel')} <span style="color:var(--text-faint)">· ${escHtml(f.team_name || '')}</span></span>
+            <select data-ar-voice="${escAttr(f.channel_id)}" class="modal-input" style="width:110px;margin:0;font-size:0.72rem;padding:2px 4px" title="Voice for this channel">${voiceOpts}</select>
+            <select data-ar-channel="${escAttr(f.channel_id)}" class="modal-input" style="width:130px;margin:0;font-size:0.72rem;padding:2px 4px" title="Mode for this channel">${opts}</select>
         </div>`;
     }).join('') || `<p style="font-size:0.72rem;color:var(--text-faint)">Follow channels to set per-channel overrides.</p>`;
 
@@ -1447,7 +1451,10 @@ function renderAutoreplyPanel() {
             </div>
         </div>
         <div style="border-top:1px solid rgba(128,128,128,0.2);margin-top:10px;padding-top:8px">
-            <div style="font-size:0.72rem;color:var(--text-faint);margin-bottom:4px">Per-channel overrides</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;font-size:0.72rem;color:var(--text-faint);margin-bottom:4px">
+                <span>Per-channel overrides</span>
+                <span style="display:flex;gap:8px"><span style="width:110px;text-align:center">voice</span><span style="width:130px;text-align:center">mode</span></span>
+            </div>
             ${perChan}
         </div>
         <p style="font-size:0.68rem;color:var(--text-faint);margin-top:8px">Dry-run and Approval never send without you. Auto sends immediately, rate-limited. Copilot writes each reply and declines when it can't answer accurately.</p>`;
@@ -1459,6 +1466,10 @@ function _collectAutoreplyConfig() {
     document.querySelectorAll('[data-ar-channel]').forEach(sel => {
         if (sel.value && sel.value !== 'default') per[sel.getAttribute('data-ar-channel')] = sel.value;
     });
+    const perVoice = {};
+    document.querySelectorAll('[data-ar-voice]').forEach(sel => {
+        if (sel.value && sel.value !== 'default') perVoice[sel.getAttribute('data-ar-voice')] = sel.value;
+    });
     return {
         mode: document.getElementById('ar-mode').value,
         rate_limit_per_hour: parseInt(document.getElementById('ar-rate').value || '6', 10),
@@ -1469,6 +1480,7 @@ function _collectAutoreplyConfig() {
             keywords: (document.getElementById('ar-keywords').value || '').split(',').map(s => s.trim()).filter(Boolean),
         },
         per_channel: per,
+        per_channel_voice: perVoice,
     };
 }
 

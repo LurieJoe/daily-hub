@@ -40,6 +40,7 @@ _CONFIG_FILE = _ROOT / "channel_autoreply.json"
 _STORE_FILE = _ROOT / "channel_autoreply_drafts.json"
 
 _VALID_MODES = ("off", "dry-run", "approval", "auto")
+_VALID_PERSONAS = ("as_me", "assistant")
 _SCAN_INTERVAL = 120          # seconds between channel scans
 _RECENCY_HOURS = 12           # only draft for posts newer than this
 _MAX_DRAFTS_PER_PASS = 5      # cap new drafts created per scan pass
@@ -61,6 +62,7 @@ def _default_config() -> dict:
         "rate_limit_per_hour": 6,
         "persona": "as_me",               # as_me | assistant (adds a signature line)
         "per_channel": {},                # channel_id -> mode override
+        "per_channel_voice": {},          # channel_id -> persona override (as_me | assistant)
     }
 
 
@@ -80,6 +82,8 @@ def load_config() -> dict:
         cfg["mode"] = "off"
     pc = cfg.get("per_channel") or {}
     cfg["per_channel"] = {k: v for k, v in pc.items() if v in _VALID_MODES}
+    pcv = cfg.get("per_channel_voice") or {}
+    cfg["per_channel_voice"] = {k: v for k, v in pcv.items() if v in _VALID_PERSONAS}
     return cfg
 
 
@@ -102,12 +106,18 @@ def save_config(new: dict) -> dict:
             cfg["triggers"]["keywords"] = [str(k).strip() for k in t["keywords"] if str(k).strip()]
     if isinstance(new.get("per_channel"), dict):
         cfg["per_channel"] = {k: v for k, v in new["per_channel"].items() if v in _VALID_MODES and v != "default"}
+    if isinstance(new.get("per_channel_voice"), dict):
+        cfg["per_channel_voice"] = {k: v for k, v in new["per_channel_voice"].items() if v in _VALID_PERSONAS}
     _CONFIG_FILE.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     return cfg
 
 
 def effective_mode(cfg: dict, channel_id: str) -> str:
     return cfg.get("per_channel", {}).get(channel_id) or cfg.get("mode", "off")
+
+
+def effective_persona(cfg: dict, channel_id: str) -> str:
+    return cfg.get("per_channel_voice", {}).get(channel_id) or cfg.get("persona", "as_me")
 
 
 # ── Draft store ────────────────────────────────────────────
@@ -397,7 +407,7 @@ async def _scan_once() -> None:
                 "channel_name": f.get("channel_name", ""),
                 "team_name": f.get("team_name", ""),
                 "post_from": fm["from"], "post_body": fm["body"],
-                "replies": replies, "persona": cfg.get("persona", "as_me"),
+                "replies": replies, "persona": effective_persona(cfg, cid),
             })
             processed.add(pid)
             if not draft_text:
