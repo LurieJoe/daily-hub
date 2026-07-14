@@ -103,12 +103,24 @@
                         </span>
                     </div>
                     <div class="flex gap-2">
-                        <button onclick="refreshTeams(true); showToast('Refreshing Teams…')" class="btn-sm">↻</button>
+                        <button onclick="showChannelSettings()" class="btn-sm" title="Choose which channels to follow">⚙️</button>
+                        <button onclick="refreshTeams(true); refreshChannelActivity(true); showToast('Refreshing Teams…')" class="btn-sm">↻</button>
                         <button onclick="showNewTeamsChat()" class="btn-sm btn-primary">💬 New</button>
                     </div>
                 </div>
-                <div id="teams-list" class="tile-content">
-                    <p class="tile-placeholder">Loading Teams...</p>
+                <div class="tile-content" style="display:flex;flex-direction:column;gap:0;overflow-y:auto">
+                    <div id="teams-channels-section">
+                        <div class="teams-section-hdr">📢 Channels</div>
+                        <div id="teams-channels-list">
+                            <p class="tile-placeholder">Loading channels…</p>
+                        </div>
+                    </div>
+                    <div id="teams-chats-section">
+                        <div class="teams-section-hdr">💬 Chats</div>
+                        <div id="teams-list">
+                            <p class="tile-placeholder">Loading Teams...</p>
+                        </div>
+                    </div>
                 </div>
                 <div style="padding:6px 10px 8px;border-top:1px solid rgba(255,255,255,0.06);display:flex;gap:6px;align-items:center">
                     <input type="text" id="teams-quick-input" autocomplete="off" placeholder="Send message to Dan Andersen asking..."
@@ -250,6 +262,42 @@
                 <button onclick="closeModal('hidden-chats-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
             </div>
             <div id="hidden-chats-body" style="overflow-y:auto;flex:1"></div>
+        </div>
+    </div>
+
+    <!-- Channel Follow Settings Modal -->
+    <div id="channel-settings-modal" class="modal hidden" onclick="if(event.target===this)closeModal('channel-settings-modal')">
+        <div class="modal-content" style="max-width:560px;max-height:82vh;overflow:hidden;display:flex;flex-direction:column">
+            <div class="flex justify-between items-center mb-3">
+                <h3 class="text-lg font-semibold">⚙️ Channel Activity Settings</h3>
+                <button onclick="closeModal('channel-settings-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <p style="font-size:0.75rem;color:var(--text-faint);margin-bottom:8px">
+                Check the channels you want to see in the Channels section. Expand a team to load its channels.
+            </p>
+            <input type="text" id="channel-search" class="modal-input" placeholder="Filter loaded channels…"
+                   autocomplete="off" style="margin-bottom:8px" oninput="filterChannelSettings()">
+            <div id="channel-settings-body" style="overflow-y:auto;flex:1;border:1px solid rgba(128,128,128,0.18);border-radius:8px">
+                <p class="tile-placeholder" style="padding:20px;text-align:center">Loading teams…</p>
+            </div>
+            <div class="flex justify-between items-center mt-3">
+                <span id="channel-settings-count" style="font-size:0.75rem;color:var(--text-faint)"></span>
+                <div class="flex gap-2">
+                    <button onclick="closeModal('channel-settings-modal')" class="btn-sm">Cancel</button>
+                    <button onclick="saveChannelSettings()" class="btn-sm btn-primary">Save</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Channel Post Detail Modal -->
+    <div id="channel-post-modal" class="modal hidden">
+        <div class="modal-content" style="max-width:600px;max-height:85vh;overflow-y:auto">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">📢 Channel Post</h3>
+                <button onclick="closeModal('channel-post-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <div id="channel-post-body"></div>
         </div>
     </div>
 

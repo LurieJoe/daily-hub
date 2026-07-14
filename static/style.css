@@ -841,3 +841,47 @@ header {
 .hdr-scroll::-webkit-scrollbar-track { background: transparent; }
 .hdr-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.25); border-radius: 3px; }
 .hdr-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.4); }
+
+/* ─── Teams tile: Channels + Chats sections ────────── */
+.teams-section-hdr {
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-faint);
+    padding: 6px 10px 3px;
+    position: sticky;
+    top: 0;
+    background: var(--tile-bg, transparent);
+    z-index: 1;
+}
+#teams-channels-section { border-bottom: 1px solid rgba(128,128,128,0.14); padding-bottom: 4px; }
+
+/* ─── Channel follow settings modal ────────────────── */
+.cs-team { border-bottom: 1px solid rgba(128,128,128,0.12); }
+.cs-team-hdr {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    cursor: pointer;
+    user-select: none;
+    font-size: 0.85rem;
+    color: var(--text-primary);
+}
+.cs-team-hdr:hover { background: rgba(128,128,128,0.08); }
+.cs-caret { width: 12px; color: var(--text-faint); font-size: 0.7rem; }
+.cs-team-name { flex: 1; }
+.cs-team-count { font-size: 0.7rem; color: var(--accent, #a78bfa); white-space: nowrap; }
+.cs-channels { padding: 2px 0 6px 30px; }
+.cs-channel {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px;
+    font-size: 0.82rem;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+.cs-channel:hover { background: rgba(128,128,128,0.06); }
+.cs-channel input { cursor: pointer; }

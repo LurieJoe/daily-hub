@@ -1276,3 +1276,238 @@ async def send_by_name(req: SendByNameRequest):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── Channels: follow list, activity digest, replies ─────────
+# The user opts in to specific channels (Teams keeps its own notification
+# config private — no API exposes it — so we mirror it once via a follow list).
+_FOLLOWS_FILE = os.path.join(os.path.dirname(__file__), "..", "channel_follows.json")
+
+# Caches (channels/teams change rarely; activity polled on the 60s Teams loop).
+_teams_cache: list | None = None
+_teams_cache_time: float = 0
+_TEAMS_CACHE_TTL = 60 * 60
+
+_channels_cache: dict[str, dict] = {}      # team_id -> {"data": [...], "time": float}
+_CHANNELS_CACHE_TTL = 60 * 60
+
+_channel_activity_cache: dict | None = None
+_channel_activity_cache_time: float = 0
+_CHANNEL_ACTIVITY_TTL = 60
+_MAX_ACTIVITY_CHANNELS = 25  # safety cap on how many followed channels we poll per digest
+
+
+def _load_follows() -> list[dict]:
+    """Return the persisted channel follow list."""
+    try:
+        with open(_FOLLOWS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        follows = data.get("follows", []) if isinstance(data, dict) else data
+        return follows if isinstance(follows, list) else []
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return []
+
+
+def _save_follows(follows: list[dict]) -> None:
+    with open(_FOLLOWS_FILE, "w", encoding="utf-8") as f:
+        json.dump({"follows": follows}, f, indent=2)
+
+
+def _as_list(data: Any, key: str) -> list:
+    """Normalise an MCP result that may be {key:[...]} or a bare list."""
+    if isinstance(data, dict):
+        return data.get(key) or []
+    return data if isinstance(data, list) else []
+
+
+@router.get("/teams")
+async def list_teams():
+    """List all teams the user belongs to, with a followed-channel count each."""
+    global _teams_cache, _teams_cache_time
+    try:
+        if _teams_cache is not None and (time.time() - _teams_cache_time) < _TEAMS_CACHE_TTL:
+            teams = _teams_cache
+        else:
+            data = await _mcp_call("ListTeams", timeout=60)
+            teams = _as_list(data, "teams")
+            _teams_cache = teams
+            _teams_cache_time = time.time()
+        counts: dict[str, int] = {}
+        for f in _load_follows():
+            counts[f.get("team_id", "")] = counts.get(f.get("team_id", ""), 0) + 1
+        out = [{
+            "id": t.get("id", ""),
+            "name": t.get("displayName") or t.get("name") or "Team",
+            "description": t.get("description") or "",
+            "followed_count": counts.get(t.get("id", ""), 0),
+        } for t in teams if t.get("id")]
+        out.sort(key=lambda x: x["name"].lower())
+        return {"teams": out}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("[teams] Error listing teams")
+        return {"teams": [], "error": str(e)}
+
+
+@router.get("/teams/{team_id}/channels")
+async def list_channels(team_id: str):
+    """List channels in a team (cached per team), flagging which are followed."""
+    try:
+        cached = _channels_cache.get(team_id)
+        if cached and (time.time() - cached["time"]) < _CHANNELS_CACHE_TTL:
+            channels = cached["data"]
+        else:
+            # Big teams can have 150+ channels — allow a generous timeout.
+            data = await _mcp_call("ListChannels", {"teamId": team_id}, timeout=90)
+            channels = _as_list(data, "channels")
+            _channels_cache[team_id] = {"data": channels, "time": time.time()}
+        followed_ids = {f.get("channel_id") for f in _load_follows()}
+        out = [{
+            "id": c.get("id", ""),
+            "name": c.get("displayName") or "Channel",
+            "description": c.get("description") or "",
+            "followed": c.get("id") in followed_ids,
+        } for c in channels if c.get("id")]
+        out.sort(key=lambda x: x["name"].lower())
+        return {"channels": out}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("[teams] Error listing channels")
+        return {"channels": [], "error": str(e)}
+
+
+@router.get("/follows")
+async def get_follows():
+    """Return the current channel follow list."""
+    return {"follows": _load_follows()}
+
+
+class FollowsRequest(BaseModel):
+    follows: list[dict]
+
+
+@router.post("/follows")
+async def set_follows(req: FollowsRequest):
+    """Replace the channel follow list (full set from the settings modal)."""
+    global _channel_activity_cache_time
+    clean = []
+    seen = set()
+    for f in req.follows:
+        tid, cid = f.get("team_id"), f.get("channel_id")
+        if not tid or not cid or cid in seen:
+            continue
+        seen.add(cid)
+        clean.append({
+            "team_id": tid,
+            "team_name": f.get("team_name", ""),
+            "channel_id": cid,
+            "channel_name": f.get("channel_name", ""),
+        })
+    _save_follows(clean)
+    _channel_activity_cache_time = 0  # force a fresh digest next poll
+    return {"ok": True, "count": len(clean)}
+
+
+@router.get("/channel-activity")
+async def channel_activity():
+    """Recent root posts across all followed channels (Today-tile-style digest)."""
+    global _channel_activity_cache, _channel_activity_cache_time
+    if _channel_activity_cache is not None and (time.time() - _channel_activity_cache_time) < _CHANNEL_ACTIVITY_TTL:
+        return _channel_activity_cache
+
+    follows = _load_follows()
+    if not follows:
+        result = {"items": [], "count": 0}
+        _channel_activity_cache = result
+        _channel_activity_cache_time = time.time()
+        return result
+
+    items: list[dict] = []
+    errors = 0
+    for f in follows[:_MAX_ACTIVITY_CHANNELS]:
+        try:
+            data = await _mcp_call(
+                "ListChannelMessages",
+                {"teamId": f["team_id"], "channelId": f["channel_id"], "top": 6},
+                timeout=45,
+            )
+            for m in _as_list(data, "messages"):
+                fm = _format_message(m)
+                if not fm["body"] and not fm["from"] and not fm["attachments"]:
+                    continue  # skip empty system messages
+                items.append({
+                    "team_id": f["team_id"],
+                    "team_name": f.get("team_name", ""),
+                    "channel_id": f["channel_id"],
+                    "channel_name": f.get("channel_name", ""),
+                    "msg_id": fm["id"],
+                    "from": fm["from"],
+                    "body": fm["body"],
+                    "created": fm["created"],
+                    "has_mention": fm["has_mention"],
+                    "attachments": fm["attachments"],
+                })
+        except Exception as e:
+            errors += 1
+            logger.warning(f"[teams] channel-activity fetch failed for {f.get('channel_name')}: {e}")
+
+    items.sort(key=lambda x: x["created"] or "", reverse=True)
+    items = items[:40]
+    result = {"items": items, "count": len(items)}
+    if errors:
+        result["partial"] = errors
+    _channel_activity_cache = result
+    _channel_activity_cache_time = time.time()
+    return result
+
+
+@router.get("/channel-post")
+async def channel_post(team_id: str, channel_id: str, message_id: str):
+    """Fetch replies to a specific channel post (for the post detail modal)."""
+    try:
+        data = await _mcp_call(
+            "ListChannelMessageReplies",
+            {"teamId": team_id, "channelId": channel_id, "messageId": message_id, "maxReplies": 50},
+            timeout=45,
+        )
+        raw = data.get("replies") if isinstance(data, dict) else data
+        if raw is None and isinstance(data, dict):
+            raw = data.get("messages") or []
+        replies = [_format_message(r) for r in (raw or [])]
+        replies.sort(key=lambda x: x["created"] or "")  # oldest first
+        return {"replies": replies}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("[teams] Error fetching channel replies")
+        return {"replies": [], "error": str(e)}
+
+
+class ChannelReplyRequest(BaseModel):
+    team_id: str
+    channel_id: str
+    message_id: str
+    content: str
+
+
+@router.post("/channel-reply")
+async def channel_reply(req: ChannelReplyRequest):
+    """Post a threaded reply to a channel message (manual for now; autoreply groundwork)."""
+    global _channel_activity_cache_time
+    if not req.content.strip():
+        raise HTTPException(status_code=400, detail="Message is required")
+    try:
+        await _mcp_call("ReplyToChannelMessage", {
+            "teamId": req.team_id,
+            "channelId": req.channel_id,
+            "messageId": req.message_id,
+            "content": req.content,
+        }, timeout=45)
+        _channel_activity_cache_time = 0  # refresh digest so the new reply surfaces
+        return {"ok": True, "message_sent": req.content}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

@@ -1035,6 +1035,287 @@ function renderTeams(chats) {
     }
 }
 
+// ─── Teams Channels (activity + follow settings) ───────────
+let _channelActivityLastJson = '';
+let _channelActivitySyncing = false;
+
+async function refreshChannelActivity(force) {
+    const list = document.getElementById('teams-channels-list');
+    if (!list) return;
+    if (_channelActivitySyncing) return;
+    // Don't disturb the user while a channel modal is open
+    if (force !== true) {
+        const settings = document.getElementById('channel-settings-modal');
+        const post = document.getElementById('channel-post-modal');
+        if ((settings && !settings.classList.contains('hidden')) ||
+            (post && !post.classList.contains('hidden'))) return;
+    }
+    _channelActivitySyncing = true;
+    try {
+        const resp = await fetch('/api/teams/channel-activity');
+        const data = await resp.json();
+        const items = data.items || [];
+        const newJson = JSON.stringify(items);
+        if (newJson !== _channelActivityLastJson || force === true) {
+            _channelActivityLastJson = newJson;
+            renderChannelActivity(items);
+        }
+    } catch (e) {
+        // leave prior render in place on transient errors
+    }
+    _channelActivitySyncing = false;
+}
+
+function renderChannelActivity(items) {
+    const list = document.getElementById('teams-channels-list');
+    if (!list) return;
+    if (!items.length) {
+        list.innerHTML = `<p class="tile-placeholder" style="padding:8px 10px">No channel activity — <button onclick="showChannelSettings()" style="background:none;border:none;color:#a78bfa;cursor:pointer;font-size:inherit;text-decoration:underline">follow some channels</button></p>`;
+        return;
+    }
+    list.innerHTML = items.map((it, i) => {
+        _channelActivityItems[i] = it;
+        const mentionTag = it.has_mention ? ' <span style="background:rgba(124,77,255,0.2);color:#a78bfa;font-size:0.6rem;padding:1px 4px;border-radius:3px">@you</span>' : '';
+        const timeStr = it.created ? formatTime(it.created) : '';
+        const attTag = (it.attachments && it.attachments.length) ? ' 📎' : '';
+        return `
+        <div class="mail-item" onclick="showChannelPost(${i})">
+            <div class="flex justify-between items-start">
+                <div class="mail-from">📢 ${escHtml(it.channel_name || 'Channel')}${mentionTag}</div>
+                <span style="color:#888;font-size:0.7rem;white-space:nowrap">${timeStr}</span>
+            </div>
+            <div style="font-size:0.62rem;color:var(--text-faint);margin:1px 0 2px">${escHtml(it.team_name || '')}</div>
+            <div class="mail-preview">${escHtml(it.from ? it.from + ': ' : '')}${escHtml(it.body || '')}${attTag}</div>
+        </div>`;
+    }).join('');
+}
+
+let _channelActivityItems = {};
+
+async function showChannelPost(idx) {
+    const it = _channelActivityItems[idx];
+    if (!it) return;
+    const modal = document.getElementById('channel-post-modal');
+    const body = document.getElementById('channel-post-body');
+    const header = `
+        <div style="margin-bottom:10px">
+            <div style="font-weight:600">📢 ${escHtml(it.channel_name)}</div>
+            <div style="font-size:0.7rem;color:var(--text-faint)">${escHtml(it.team_name)}</div>
+        </div>
+        <div style="padding:10px 12px;border:1px solid rgba(128,128,128,0.18);border-radius:8px;margin-bottom:10px">
+            <div style="display:flex;justify-content:space-between">
+                <span style="color:#a78bfa;font-weight:500;font-size:0.85rem">${escHtml(it.from || 'Someone')}</span>
+                <span style="color:#888;font-size:0.7rem">${formatTime(it.created)}</span>
+            </div>
+            <div style="color:var(--text-primary);font-size:0.85rem;margin-top:4px">${escHtml(it.body || '')}</div>
+        </div>`;
+    body.innerHTML = header + `<div style="max-height:340px;overflow-y:auto"><p class="tile-placeholder" style="padding:16px;text-align:center;animation:pulse 1.5s infinite">Loading replies…</p></div>`;
+    modal.classList.remove('hidden');
+    let repliesHtml = '';
+    try {
+        const url = `/api/teams/channel-post?team_id=${encodeURIComponent(it.team_id)}&channel_id=${encodeURIComponent(it.channel_id)}&message_id=${encodeURIComponent(it.msg_id)}`;
+        const resp = await fetch(url);
+        const data = await resp.json();
+        const replies = data.replies || [];
+        if (replies.length) {
+            repliesHtml = `<div style="font-size:0.7rem;color:var(--text-faint);margin:6px 0">${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}</div>` + replies.map(r => `
+                <div style="padding:6px 12px;border-left:2px solid rgba(167,139,250,0.35);margin:0 0 4px 8px">
+                    <div style="display:flex;justify-content:space-between">
+                        <span style="color:#a78bfa;font-size:0.8rem">${escHtml(r.from || 'Someone')}</span>
+                        <span style="color:#888;font-size:0.68rem">${formatTime(r.created)}</span>
+                    </div>
+                    <div style="color:var(--text-primary);font-size:0.8rem;margin-top:2px">${escHtml(r.body || '')}</div>
+                </div>`).join('');
+        } else if (data.error) {
+            repliesHtml = `<p style="color:#fbbf24;font-size:0.8rem;padding:8px">${escHtml(data.error)}</p>`;
+        } else {
+            repliesHtml = `<p style="color:#888;font-size:0.8rem;padding:8px">No replies yet</p>`;
+        }
+    } catch (e) {
+        repliesHtml = `<p style="color:#f87171;font-size:0.8rem;padding:8px">Failed to load replies</p>`;
+    }
+    body.innerHTML = header +
+        `<div style="max-height:340px;overflow-y:auto">${repliesHtml}</div>` +
+        `<div style="margin-top:12px;display:flex;gap:8px">
+            <input type="text" id="channel-reply-input" placeholder="Reply in channel…" class="modal-input" style="margin:0;flex:1"
+                   autocomplete="off" onkeydown="if(event.key==='Enter'){sendChannelReply(${idx});}">
+            <button onclick="sendChannelReply(${idx})" class="btn-sm btn-primary">Reply</button>
+        </div>`;
+}
+
+async function sendChannelReply(idx) {
+    const it = _channelActivityItems[idx];
+    const input = document.getElementById('channel-reply-input');
+    if (!it || !input) return;
+    const content = input.value.trim();
+    if (!content) return;
+    input.disabled = true;
+    try {
+        const resp = await fetch('/api/teams/channel-reply', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ team_id: it.team_id, channel_id: it.channel_id, message_id: it.msg_id, content }),
+        });
+        if (resp.ok) {
+            showToast('Reply sent');
+            closeModal('channel-post-modal');
+            setTimeout(() => refreshChannelActivity(true), 800);
+        } else {
+            const err = await resp.json().catch(() => ({}));
+            showToast('Failed: ' + (err.detail || 'error'));
+            input.disabled = false;
+        }
+    } catch (e) {
+        showToast('Failed to send reply');
+        input.disabled = false;
+    }
+}
+
+// ── Channel follow settings modal ──
+let _csTeams = [];
+let _csWorking = new Map();          // channel_id -> {team_id,team_name,channel_id,channel_name}
+let _csLoadedChannels = new Map();   // team_id -> [channels]
+
+async function showChannelSettings() {
+    const modal = document.getElementById('channel-settings-modal');
+    const body = document.getElementById('channel-settings-body');
+    const search = document.getElementById('channel-search');
+    if (search) search.value = '';
+    body.innerHTML = `<p class="tile-placeholder" style="padding:20px;text-align:center;animation:pulse 1.5s infinite">Loading teams…</p>`;
+    modal.classList.remove('hidden');
+    _csWorking = new Map();
+    _csLoadedChannels = new Map();
+    try {
+        const [teamsResp, followsResp] = await Promise.all([
+            fetch('/api/teams/teams'), fetch('/api/teams/follows'),
+        ]);
+        const teamsData = await teamsResp.json();
+        const followsData = await followsResp.json();
+        _csTeams = teamsData.teams || [];
+        for (const f of (followsData.follows || [])) _csWorking.set(f.channel_id, f);
+        if (teamsData.error) {
+            body.innerHTML = `<p style="color:#fbbf24;padding:16px">${escHtml(teamsData.error)}</p>`;
+            return;
+        }
+        renderChannelSettingsTeams();
+        updateChannelSettingsCount();
+    } catch (e) {
+        body.innerHTML = `<p style="color:#f87171;padding:16px">Failed to load teams. Try again.</p>`;
+    }
+}
+
+function renderChannelSettingsTeams() {
+    const body = document.getElementById('channel-settings-body');
+    if (!_csTeams.length) {
+        body.innerHTML = `<p style="color:#888;padding:16px">No teams found.</p>`;
+        return;
+    }
+    body.innerHTML = _csTeams.map((t, i) => `
+        <div class="cs-team" data-team-idx="${i}">
+            <div class="cs-team-hdr" onclick="toggleTeamExpand(${i})">
+                <span class="cs-caret" id="cs-caret-${i}">▸</span>
+                <span class="cs-team-name">${escHtml(t.name)}</span>
+                <span class="cs-team-count" id="cs-count-${i}">${t.followed_count ? t.followed_count + ' followed' : ''}</span>
+            </div>
+            <div class="cs-channels hidden" id="cs-channels-${i}"></div>
+        </div>`).join('');
+}
+
+async function toggleTeamExpand(i) {
+    const container = document.getElementById(`cs-channels-${i}`);
+    const caret = document.getElementById(`cs-caret-${i}`);
+    if (!container) return;
+    const opening = container.classList.contains('hidden');
+    if (!opening) {
+        container.classList.add('hidden');
+        caret.textContent = '▸';
+        return;
+    }
+    caret.textContent = '▾';
+    container.classList.remove('hidden');
+    const team = _csTeams[i];
+    if (!_csLoadedChannels.has(team.id)) {
+        container.innerHTML = `<p class="tile-placeholder" style="padding:10px 16px;animation:pulse 1.5s infinite">Loading channels…</p>`;
+        try {
+            const resp = await fetch(`/api/teams/teams/${encodeURIComponent(team.id)}/channels`);
+            const data = await resp.json();
+            _csLoadedChannels.set(team.id, data.channels || []);
+        } catch (e) {
+            container.innerHTML = `<p style="color:#f87171;padding:10px 16px">Failed to load channels</p>`;
+            return;
+        }
+    }
+    renderTeamChannels(i);
+}
+
+function renderTeamChannels(i) {
+    const team = _csTeams[i];
+    const container = document.getElementById(`cs-channels-${i}`);
+    const channels = _csLoadedChannels.get(team.id) || [];
+    if (!channels.length) {
+        container.innerHTML = `<p style="color:#888;padding:8px 16px;font-size:0.8rem">No channels</p>`;
+        return;
+    }
+    container.innerHTML = channels.map(c => {
+        const checked = _csWorking.has(c.id) ? 'checked' : '';
+        return `<label class="cs-channel" data-name="${escAttr((c.name || '').toLowerCase())}">
+            <input type="checkbox" ${checked} onchange="toggleChannelFollow('${escAttr(team.id)}', ${i}, '${escAttr(c.id)}', this.checked)">
+            <span>${escHtml(c.name)}</span>
+        </label>`;
+    }).join('');
+}
+
+function toggleChannelFollow(teamId, teamIdx, channelId, checked) {
+    const team = _csTeams[teamIdx];
+    const channels = _csLoadedChannels.get(teamId) || [];
+    const ch = channels.find(c => c.id === channelId);
+    if (checked) {
+        _csWorking.set(channelId, {
+            team_id: teamId, team_name: team.name,
+            channel_id: channelId, channel_name: ch ? ch.name : '',
+        });
+    } else {
+        _csWorking.delete(channelId);
+    }
+    // update this team's followed count label
+    const count = [..._csWorking.values()].filter(f => f.team_id === teamId).length;
+    const label = document.getElementById(`cs-count-${teamIdx}`);
+    if (label) label.textContent = count ? count + ' followed' : '';
+    updateChannelSettingsCount();
+}
+
+function updateChannelSettingsCount() {
+    const el = document.getElementById('channel-settings-count');
+    if (el) el.textContent = `${_csWorking.size} channel${_csWorking.size === 1 ? '' : 's'} followed`;
+}
+
+function filterChannelSettings() {
+    const q = (document.getElementById('channel-search').value || '').toLowerCase().trim();
+    document.querySelectorAll('#channel-settings-body .cs-channel').forEach(el => {
+        const name = el.getAttribute('data-name') || '';
+        el.style.display = (!q || name.includes(q)) ? '' : 'none';
+    });
+}
+
+async function saveChannelSettings() {
+    const follows = [..._csWorking.values()];
+    try {
+        const resp = await fetch('/api/teams/follows', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ follows }),
+        });
+        if (resp.ok) {
+            const data = await resp.json();
+            showToast(`Following ${data.count} channel${data.count === 1 ? '' : 's'}`);
+            closeModal('channel-settings-modal');
+            refreshChannelActivity(true);
+        } else {
+            showToast('Failed to save channels');
+        }
+    } catch (e) {
+        showToast('Failed to save channels');
+    }
+}
+
 async function showChatDetail(chatId, topic, messagesUrl) {
     const fetchUrl = messagesUrl || `/api/teams/chats/${encodeURIComponent(chatId)}/messages`;
     // Show modal immediately with loading state
@@ -1318,6 +1599,7 @@ function connectSSE() {
 
         // Teams sync every 60s (SSE covers real-time updates)
         setInterval(refreshTeams, 60000);
+        setInterval(refreshChannelActivity, 60000);
     }
 
     refreshAgentStatus();
@@ -1358,6 +1640,7 @@ async function refreshAgentStatus() {
 function loadAllData() {
     refreshOutlook();
     refreshTeams();
+    refreshChannelActivity();
     refreshFiles();
     refreshAiStats();
 }
