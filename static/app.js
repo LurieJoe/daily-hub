@@ -1039,6 +1039,30 @@ function renderTeams(chats) {
 let _channelActivityLastJson = '';
 let _channelActivitySyncing = false;
 
+const _TEAMS_SECTIONS = { channels: 'teams-channels-list', chats: 'teams-list' };
+
+function toggleTeamsSection(which) {
+    const list = document.getElementById(_TEAMS_SECTIONS[which]);
+    const caret = document.getElementById(`teams-${which}-caret`);
+    if (!list || !caret) return;
+    const collapsing = list.style.display !== 'none';
+    list.style.display = collapsing ? 'none' : '';
+    caret.textContent = collapsing ? '▶' : '▼';
+    try { localStorage.setItem(`teamsSec_${which}`, collapsing ? '1' : '0'); } catch (e) {}
+}
+
+function applyTeamsSectionState() {
+    for (const which of Object.keys(_TEAMS_SECTIONS)) {
+        let v = null;
+        try { v = localStorage.getItem(`teamsSec_${which}`); } catch (e) {}
+        if (v !== '1') continue;
+        const list = document.getElementById(_TEAMS_SECTIONS[which]);
+        const caret = document.getElementById(`teams-${which}-caret`);
+        if (list) list.style.display = 'none';
+        if (caret) caret.textContent = '▶';
+    }
+}
+
 async function refreshChannelActivity(force) {
     const list = document.getElementById('teams-channels-list');
     if (!list) return;
@@ -1641,6 +1665,7 @@ function loadAllData() {
     refreshOutlook();
     refreshTeams();
     refreshChannelActivity();
+    applyTeamsSectionState();
     refreshFiles();
     refreshAiStats();
 }

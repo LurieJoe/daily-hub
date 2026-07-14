@@ -110,13 +110,19 @@
                 </div>
                 <div class="tile-content" style="display:flex;flex-direction:column;gap:0;overflow-y:auto">
                     <div id="teams-channels-section">
-                        <div class="teams-section-hdr">📢 Channels</div>
+                        <div class="teams-section-hdr" onclick="toggleTeamsSection('channels')">
+                            <span>📢 Channels</span>
+                            <span id="teams-channels-caret" class="teams-sec-caret">▼</span>
+                        </div>
                         <div id="teams-channels-list">
                             <p class="tile-placeholder">Loading channels…</p>
                         </div>
                     </div>
                     <div id="teams-chats-section">
-                        <div class="teams-section-hdr">💬 Chats</div>
+                        <div class="teams-section-hdr" onclick="toggleTeamsSection('chats')">
+                            <span>💬 Chats</span>
+                            <span id="teams-chats-caret" class="teams-sec-caret">▼</span>
+                        </div>
                         <div id="teams-list">
                             <p class="tile-placeholder">Loading Teams...</p>
                         </div>

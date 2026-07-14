@@ -854,7 +854,14 @@ header {
     top: 0;
     background: var(--tile-bg, transparent);
     z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    user-select: none;
 }
+.teams-section-hdr:hover { color: var(--text-primary); }
+.teams-sec-caret { font-size: 0.6rem; opacity: 0.7; transition: transform 0.15s; }
 #teams-channels-section {
     border-bottom: 1px solid rgba(128,128,128,0.35);
     margin-bottom: 6px;
