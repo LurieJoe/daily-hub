@@ -855,7 +855,12 @@ header {
     background: var(--tile-bg, transparent);
     z-index: 1;
 }
-#teams-channels-section { border-bottom: 1px solid rgba(128,128,128,0.14); padding-bottom: 4px; }
+#teams-channels-section {
+    border-bottom: 1px solid rgba(128,128,128,0.35);
+    margin-bottom: 6px;
+    padding-bottom: 6px;
+}
+#teams-chats-section .teams-section-hdr { padding-top: 2px; }
 
 /* ─── Channel follow settings modal ────────────────── */
 .cs-team { border-bottom: 1px solid rgba(128,128,128,0.12); }
