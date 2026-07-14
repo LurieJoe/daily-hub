@@ -227,7 +227,8 @@ def _passes_triggers(cfg: dict, body: str) -> bool:
 def _build_prompt(ctx: dict) -> str:
     persona = ctx.get("persona", "as_me")
     voice = ("Write in the first person as me." if persona == "as_me"
-             else "Write a helpful reply; it will be clearly marked as drafted by an assistant.")
+             else "Write a helpful reply. A disclosure line noting it was sent by an "
+                  "AI assistant is appended automatically, so do not add one yourself.")
     replies_block = ""
     if ctx.get("replies"):
         replies_block = "\n\nEXISTING REPLIES (most recent last):\n" + "\n".join(
@@ -279,9 +280,24 @@ def _generate_draft_sync(ctx: dict) -> str:
 
 
 async def generate_draft(ctx: dict) -> str:
-    """Async wrapper — generate a single reply draft for a post."""
+    """Async wrapper — generate a single reply draft for a post.
+
+    For the "assistant" voice, append a disclosure signature so the posted reply
+    clearly states it was sent on the user's behalf by an AI assistant.
+    """
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_ai_executor, _generate_draft_sync, ctx)
+    text = await loop.run_in_executor(_ai_executor, _generate_draft_sync, ctx)
+    if text and ctx.get("persona") == "assistant":
+        text = text.rstrip() + "\n\n" + _assistant_signature()
+    return text
+
+
+def _assistant_signature() -> str:
+    from routers import teams_router
+    _, display = teams_router._get_current_user_hints()
+    first = display.split()[0].title() if display and display.split() else ""
+    whose = f"{first}'s" if first else "my"
+    return f"— Sent on {whose} behalf by an AI assistant"
 
 
 # ── Background scan loop ────────────────────────────────────
