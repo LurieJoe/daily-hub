@@ -25,6 +25,8 @@ teams_test.json
 inbox_entries.db
 move_history.json
 channel_follows.json
+channel_autoreply.json
+channel_autoreply_drafts.json
 
 # Docs build artifacts (large binaries — keep .excalidraw source files)
 docs/*.docx

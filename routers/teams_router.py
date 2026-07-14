@@ -1511,3 +1511,93 @@ async def channel_reply(req: ChannelReplyRequest):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── Channel autoreply ──────────────────────────────────────
+class AutoreplyConfigRequest(BaseModel):
+    mode: str | None = None
+    rate_limit_per_hour: int | None = None
+    persona: str | None = None
+    triggers: dict | None = None
+    per_channel: dict | None = None
+
+
+class ChannelDraftRequest(BaseModel):
+    team_id: str
+    team_name: str | None = ""
+    channel_id: str
+    channel_name: str | None = ""
+    message_id: str
+    post_from: str | None = ""
+    post_body: str
+
+
+class DraftSendRequest(BaseModel):
+    content: str | None = None
+
+
+@router.get("/autoreply/config")
+async def autoreply_get_config():
+    from agents import channel_autoreply
+    return channel_autoreply.load_config()
+
+
+@router.post("/autoreply/config")
+async def autoreply_set_config(req: AutoreplyConfigRequest):
+    from agents import channel_autoreply
+    return channel_autoreply.save_config(req.model_dump(exclude_none=True))
+
+
+@router.get("/autoreply/drafts")
+async def autoreply_drafts(history: bool = False):
+    from agents import channel_autoreply
+    return channel_autoreply.get_drafts(include_history=history)
+
+
+@router.post("/autoreply/drafts/{draft_id}/send")
+async def autoreply_send(draft_id: str, req: DraftSendRequest):
+    from agents import channel_autoreply
+    result = await channel_autoreply.send_draft(draft_id, req.content)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error", "Failed"))
+    _channel_activity_cache_time_reset()
+    return result
+
+
+@router.post("/autoreply/drafts/{draft_id}/dismiss")
+async def autoreply_dismiss(draft_id: str):
+    from agents import channel_autoreply
+    result = channel_autoreply.dismiss_draft(draft_id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error", "Failed"))
+    return result
+
+
+@router.post("/channel-draft")
+async def channel_draft(req: ChannelDraftRequest):
+    """On-demand: generate a suggested reply for a specific post (manual ✨ button)."""
+    from agents import channel_autoreply
+    replies = []
+    try:
+        rdata = await _mcp_call("ListChannelMessageReplies", {
+            "teamId": req.team_id, "channelId": req.channel_id,
+            "messageId": req.message_id, "maxReplies": 10,
+        }, timeout=30)
+        raw = rdata.get("replies", []) if isinstance(rdata, dict) else []
+        replies = [_format_message(r) for r in raw]
+    except Exception:
+        pass
+    cfg = channel_autoreply.load_config()
+    text = await channel_autoreply.generate_draft({
+        "channel_name": req.channel_name or "", "team_name": req.team_name or "",
+        "post_from": req.post_from or "", "post_body": req.post_body,
+        "replies": replies, "persona": cfg.get("persona", "as_me"),
+    })
+    if not text:
+        return {"ok": True, "draft": "", "declined": True}
+    return {"ok": True, "draft": text}
+
+
+def _channel_activity_cache_time_reset():
+    global _channel_activity_cache_time
+    _channel_activity_cache_time = 0

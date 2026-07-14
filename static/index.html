@@ -112,7 +112,12 @@
                     <div id="teams-channels-section">
                         <div class="teams-section-hdr" onclick="toggleTeamsSection('channels')">
                             <span>📢 Channels</span>
-                            <span id="teams-channels-caret" class="teams-sec-caret">▼</span>
+                            <span style="display:flex;align-items:center;gap:6px">
+                                <span id="autoreply-badge" class="badge hidden" title="Replies awaiting your approval"
+                                      style="background:#7c4dff;cursor:pointer"
+                                      onclick="event.stopPropagation();showDraftsModal()">0</span>
+                                <span id="teams-channels-caret" class="teams-sec-caret">▼</span>
+                            </span>
                         </div>
                         <div id="teams-channels-list">
                             <p class="tile-placeholder">Loading channels…</p>
@@ -281,6 +286,13 @@
             <p style="font-size:0.75rem;color:var(--text-faint);margin-bottom:8px">
                 Check the channels you want to see in the Channels section. Expand a team to load its channels.
             </p>
+            <div id="autoreply-panel" style="border:1px solid rgba(124,77,255,0.35);border-radius:8px;margin-bottom:10px;background:rgba(124,77,255,0.06)">
+                <div onclick="toggleAutoreplyPanel()" style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;cursor:pointer;font-size:0.82rem;font-weight:600">
+                    <span>🤖 Autoreply</span>
+                    <span id="ar-panel-caret" class="teams-sec-caret">▶</span>
+                </div>
+                <div id="autoreply-panel-body" class="hidden" style="padding:4px 12px 12px"></div>
+            </div>
             <input type="text" id="channel-search" class="modal-input" placeholder="Filter loaded channels…"
                    autocomplete="off" style="margin-bottom:8px" oninput="filterChannelSettings()">
             <div id="channel-settings-body" style="overflow-y:auto;flex:1;border:1px solid rgba(128,128,128,0.18);border-radius:8px">
@@ -304,6 +316,19 @@
                 <button onclick="closeModal('channel-post-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
             </div>
             <div id="channel-post-body"></div>
+        </div>
+    </div>
+
+    <!-- Autoreply Drafts Review Modal -->
+    <div id="channel-drafts-modal" class="modal hidden" onclick="if(event.target===this)closeModal('channel-drafts-modal')">
+        <div class="modal-content" style="max-width:640px;max-height:85vh;overflow-y:auto">
+            <div class="flex justify-between items-center mb-3">
+                <h3 class="text-lg font-semibold">🤖 Autoreply Drafts</h3>
+                <button onclick="closeModal('channel-drafts-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <div id="channel-drafts-body">
+                <p class="tile-placeholder" style="padding:16px;text-align:center">Loading…</p>
+            </div>
         </div>
     </div>
 

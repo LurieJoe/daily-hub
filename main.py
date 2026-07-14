@@ -33,8 +33,12 @@ async def lifespan(app: FastAPI):
     # Warm the Teams chats cache in the background so the user's first view is
     # instant (and any stale-agency recycle happens off the request path).
     asyncio.create_task(teams_router.warm_chats())
+    from agents import channel_autoreply
+    channel_autoreply.start_autoreply_loop()
     yield
     logger.info("Daily Hub shutting down...")
+    from agents import channel_autoreply
+    channel_autoreply.stop_autoreply_loop()
     for agent in all_agents:
         await agent.stop()
     teams_router.stop_agency_proxy()

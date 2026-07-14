@@ -1163,8 +1163,41 @@ async function showChannelPost(idx) {
         `<div style="margin-top:12px;display:flex;gap:8px;position:sticky;bottom:-24px;background:var(--tile-bg);padding:8px 0">
             <input type="text" id="channel-reply-input" placeholder="Reply in channel…" class="modal-input" style="margin:0;flex:1"
                    autocomplete="off" onkeydown="if(event.key==='Enter'){sendChannelReply(${idx});}">
+            <button onclick="draftChannelReply(${idx})" class="btn-sm" id="channel-draft-btn" title="Let Copilot suggest a reply">✨ Draft</button>
             <button onclick="sendChannelReply(${idx})" class="btn-sm btn-primary">Reply</button>
         </div>`;
+}
+
+async function draftChannelReply(idx) {
+    const it = _channelActivityItems[idx];
+    const input = document.getElementById('channel-reply-input');
+    const btn = document.getElementById('channel-draft-btn');
+    if (!it || !input) return;
+    const orig = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '✨ …'; }
+    try {
+        const resp = await fetch('/api/teams/channel-draft', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                team_id: it.team_id, team_name: it.team_name,
+                channel_id: it.channel_id, channel_name: it.channel_name,
+                message_id: it.msg_id, post_from: it.from, post_body: it.body || '',
+            }),
+        });
+        const data = await resp.json();
+        if (data.declined) {
+            showToast('Copilot had no useful reply to suggest');
+        } else if (data.draft) {
+            input.value = data.draft;
+            input.focus();
+        } else {
+            showToast('Could not draft a reply');
+        }
+    } catch (e) {
+        showToast('Draft failed');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = orig; }
+    }
 }
 
 async function sendChannelReply(idx) {
@@ -1208,6 +1241,11 @@ async function showChannelSettings() {
     modal.classList.remove('hidden');
     _csWorking = new Map();
     _csLoadedChannels = new Map();
+    _arConfig = null;
+    const arBody = document.getElementById('autoreply-panel-body');
+    const arCaret = document.getElementById('ar-panel-caret');
+    if (arBody) { arBody.classList.add('hidden'); arBody.innerHTML = ''; }
+    if (arCaret) arCaret.textContent = '▶';
     try {
         const [teamsResp, followsResp] = await Promise.all([
             fetch('/api/teams/teams'), fetch('/api/teams/follows'),
@@ -1329,15 +1367,199 @@ async function saveChannelSettings() {
         });
         if (resp.ok) {
             const data = await resp.json();
+            await saveAutoreplyConfig();  // persist autoreply settings too
             showToast(`Following ${data.count} channel${data.count === 1 ? '' : 's'}`);
             closeModal('channel-settings-modal');
             refreshChannelActivity(true);
+            refreshDraftsBadge();
         } else {
             showToast('Failed to save channels');
         }
     } catch (e) {
         showToast('Failed to save channels');
     }
+}
+
+// ── Autoreply settings panel ──
+let _arConfig = null;
+const _AR_MODES = [['off', 'Off'], ['dry-run', 'Dry-run (log only)'], ['approval', 'Approval (queue for me)'], ['auto', 'Auto (send)']];
+
+async function toggleAutoreplyPanel() {
+    const body = document.getElementById('autoreply-panel-body');
+    const caret = document.getElementById('ar-panel-caret');
+    if (!body) return;
+    if (!body.classList.contains('hidden')) {
+        body.classList.add('hidden');
+        caret.textContent = '▶';
+        return;
+    }
+    caret.textContent = '▼';
+    body.classList.remove('hidden');
+    if (!_arConfig) {
+        body.innerHTML = `<p class="tile-placeholder" style="padding:10px;animation:pulse 1.5s infinite">Loading…</p>`;
+        try {
+            _arConfig = await (await fetch('/api/teams/autoreply/config')).json();
+        } catch (e) {
+            body.innerHTML = `<p style="color:#f87171;padding:10px">Failed to load autoreply config</p>`;
+            return;
+        }
+    }
+    renderAutoreplyPanel();
+}
+
+function renderAutoreplyPanel() {
+    const c = _arConfig || {};
+    const trig = c.triggers || {};
+    const body = document.getElementById('autoreply-panel-body');
+    const modeOpts = _AR_MODES.map(([v, l]) => `<option value="${v}" ${c.mode === v ? 'selected' : ''}>${l}</option>`).join('');
+    const followed = [..._csWorking.values()];
+    const perChan = followed.map(f => {
+        const cur = (c.per_channel || {})[f.channel_id] || 'default';
+        const opts = [['default', 'Default']].concat(_AR_MODES)
+            .map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('');
+        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0">
+            <span style="font-size:0.75rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(f.channel_name || 'channel')} <span style="color:var(--text-faint)">· ${escHtml(f.team_name || '')}</span></span>
+            <select data-ar-channel="${escAttr(f.channel_id)}" class="modal-input" style="width:150px;margin:0;font-size:0.72rem;padding:2px 4px">${opts}</select>
+        </div>`;
+    }).join('') || `<p style="font-size:0.72rem;color:var(--text-faint)">Follow channels to set per-channel overrides.</p>`;
+
+    body.innerHTML = `
+        <label style="display:block;font-size:0.72rem;color:var(--text-faint);margin:6px 0 2px">Default mode for all followed channels</label>
+        <select id="ar-mode" class="modal-input" style="margin:0 0 8px">${modeOpts}</select>
+        <div style="font-size:0.72rem;color:var(--text-faint);margin-bottom:2px">Only draft when a post…</div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:0.78rem;margin:2px 0">
+            <input type="checkbox" id="ar-mentioned" ${trig.mentioned_only ? 'checked' : ''}> appears to @mention me</label>
+        <label style="display:flex;align-items:center;gap:6px;font-size:0.78rem;margin:2px 0">
+            <input type="checkbox" id="ar-questions" ${trig.questions_only ? 'checked' : ''}> looks like a question</label>
+        <label style="display:block;font-size:0.72rem;color:var(--text-faint);margin:6px 0 2px">Keywords (comma-separated, optional)</label>
+        <input type="text" id="ar-keywords" class="modal-input" style="margin:0 0 8px" placeholder="e.g. intune, autopilot" value="${escAttr((trig.keywords || []).join(', '))}">
+        <div style="display:flex;gap:10px">
+            <div style="flex:1">
+                <label style="display:block;font-size:0.72rem;color:var(--text-faint);margin:0 0 2px">Max auto-sends / hour</label>
+                <input type="number" id="ar-rate" min="0" max="60" class="modal-input" style="margin:0" value="${c.rate_limit_per_hour ?? 6}">
+            </div>
+            <div style="flex:1">
+                <label style="display:block;font-size:0.72rem;color:var(--text-faint);margin:0 0 2px">Voice</label>
+                <select id="ar-persona" class="modal-input" style="margin:0">
+                    <option value="as_me" ${c.persona !== 'assistant' ? 'selected' : ''}>As me</option>
+                    <option value="assistant" ${c.persona === 'assistant' ? 'selected' : ''}>Assistant</option>
+                </select>
+            </div>
+        </div>
+        <div style="border-top:1px solid rgba(128,128,128,0.2);margin-top:10px;padding-top:8px">
+            <div style="font-size:0.72rem;color:var(--text-faint);margin-bottom:4px">Per-channel overrides</div>
+            ${perChan}
+        </div>
+        <p style="font-size:0.68rem;color:var(--text-faint);margin-top:8px">Dry-run and Approval never send without you. Auto sends immediately, rate-limited. Copilot writes each reply and declines when it can't answer accurately.</p>`;
+}
+
+function _collectAutoreplyConfig() {
+    if (!document.getElementById('ar-mode')) return null;  // panel never opened
+    const per = {};
+    document.querySelectorAll('[data-ar-channel]').forEach(sel => {
+        if (sel.value && sel.value !== 'default') per[sel.getAttribute('data-ar-channel')] = sel.value;
+    });
+    return {
+        mode: document.getElementById('ar-mode').value,
+        rate_limit_per_hour: parseInt(document.getElementById('ar-rate').value || '6', 10),
+        persona: document.getElementById('ar-persona').value,
+        triggers: {
+            mentioned_only: document.getElementById('ar-mentioned').checked,
+            questions_only: document.getElementById('ar-questions').checked,
+            keywords: (document.getElementById('ar-keywords').value || '').split(',').map(s => s.trim()).filter(Boolean),
+        },
+        per_channel: per,
+    };
+}
+
+async function saveAutoreplyConfig() {
+    const cfg = _collectAutoreplyConfig();
+    if (!cfg) return;  // nothing to save if panel wasn't opened
+    try {
+        _arConfig = await (await fetch('/api/teams/autoreply/config', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cfg),
+        })).json();
+    } catch (e) { /* non-fatal */ }
+}
+
+// ── Drafts review modal + badge ──
+async function refreshDraftsBadge() {
+    const badge = document.getElementById('autoreply-badge');
+    if (!badge) return;
+    try {
+        const data = await (await fetch('/api/teams/autoreply/drafts')).json();
+        const n = data.pending_count || 0;
+        if (n > 0) { badge.textContent = n; badge.classList.remove('hidden'); }
+        else badge.classList.add('hidden');
+    } catch (e) { /* ignore */ }
+}
+
+async function showDraftsModal() {
+    const modal = document.getElementById('channel-drafts-modal');
+    const body = document.getElementById('channel-drafts-body');
+    body.innerHTML = `<p class="tile-placeholder" style="padding:16px;text-align:center;animation:pulse 1.5s infinite">Loading…</p>`;
+    modal.classList.remove('hidden');
+    await renderDrafts();
+}
+
+async function renderDrafts() {
+    const body = document.getElementById('channel-drafts-body');
+    let data;
+    try {
+        data = await (await fetch('/api/teams/autoreply/drafts?history=true')).json();
+    } catch (e) {
+        body.innerHTML = `<p style="color:#f87171;padding:12px">Failed to load drafts</p>`;
+        return;
+    }
+    const pending = data.pending || [];
+    const history = data.history || [];
+    let html = '';
+    if (!pending.length) {
+        html += `<p style="color:var(--text-faint);font-size:0.82rem;padding:6px 2px">No replies awaiting approval.</p>`;
+    } else {
+        html += pending.map(d => `
+            <div style="border:1px solid rgba(124,77,255,0.35);border-radius:8px;padding:10px;margin-bottom:10px">
+                <div style="font-size:0.72rem;color:var(--text-faint);margin-bottom:4px">📢 ${escHtml(d.channel_name)} · ${escHtml(d.team_name)}</div>
+                <div style="font-size:0.76rem;color:var(--text-primary);margin-bottom:6px"><b>${escHtml(d.post_from || 'Someone')}:</b> ${escHtml(d.post_excerpt || '')}</div>
+                <textarea id="draft-text-${d.id}" class="modal-input" style="margin:0 0 6px;min-height:60px;font-size:0.82rem">${escHtml(d.draft || '')}</textarea>
+                <div style="display:flex;gap:6px;justify-content:flex-end">
+                    <button onclick="dismissDraft('${escAttr(d.id)}')" class="btn-sm">Dismiss</button>
+                    <button onclick="sendDraft('${escAttr(d.id)}')" class="btn-sm btn-primary">Send reply</button>
+                </div>
+            </div>`).join('');
+    }
+    if (history.length) {
+        html += `<div style="border-top:1px solid rgba(128,128,128,0.2);margin-top:8px;padding-top:8px;font-size:0.72rem;color:var(--text-faint)">Recent activity</div>`;
+        html += history.map(d => {
+            const icon = d.status === 'sent' ? '✅' : d.status === 'logged' ? '📝' : d.status === 'failed' ? '⚠️' : '✖️';
+            const label = d.status === 'logged' ? 'dry-run' : d.status;
+            return `<div style="font-size:0.72rem;padding:4px 0;border-bottom:1px solid rgba(128,128,128,0.1)">
+                ${icon} <b>${escHtml(label)}</b> · ${escHtml(d.channel_name)} — ${escHtml((d.draft || '').slice(0, 90))}${d.error ? ' · <span style="color:#f87171">' + escHtml(d.error) + '</span>' : ''}</div>`;
+        }).join('');
+    }
+    body.innerHTML = html;
+}
+
+async function sendDraft(id) {
+    const ta = document.getElementById(`draft-text-${id}`);
+    const content = ta ? ta.value.trim() : null;
+    try {
+        const resp = await fetch(`/api/teams/autoreply/drafts/${encodeURIComponent(id)}/send`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ content }),
+        });
+        if (resp.ok) { showToast('Reply sent'); await renderDrafts(); refreshDraftsBadge(); refreshChannelActivity(true); }
+        else { const e = await resp.json().catch(() => ({})); showToast('Failed: ' + (e.detail || 'error')); }
+    } catch (e) { showToast('Failed to send'); }
+}
+
+async function dismissDraft(id) {
+    try {
+        await fetch(`/api/teams/autoreply/drafts/${encodeURIComponent(id)}/dismiss`, { method: 'POST' });
+        await renderDrafts();
+        refreshDraftsBadge();
+    } catch (e) { showToast('Failed to dismiss'); }
 }
 
 async function showChatDetail(chatId, topic, messagesUrl) {
@@ -1624,6 +1846,7 @@ function connectSSE() {
         // Teams sync every 60s (SSE covers real-time updates)
         setInterval(refreshTeams, 60000);
         setInterval(refreshChannelActivity, 60000);
+        setInterval(refreshDraftsBadge, 90000);
     }
 
     refreshAgentStatus();
@@ -1665,6 +1888,7 @@ function loadAllData() {
     refreshOutlook();
     refreshTeams();
     refreshChannelActivity();
+    refreshDraftsBadge();
     applyTeamsSectionState();
     refreshFiles();
     refreshAiStats();
