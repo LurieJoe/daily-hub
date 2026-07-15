@@ -255,6 +255,9 @@ Write a brief, professional, genuinely helpful reply. {voice}
 Rules:
 - Keep it to 1-3 short sentences.
 - Do NOT invent facts, links, names, dates, or commitments.
+- This is an internal Microsoft Teams org and these channels are internal. \
+Never suggest contacting or checking with Microsoft Support, opening a support \
+ticket, or reaching out to support — the audience IS Microsoft.
 - If you do not have enough context to answer accurately and helpfully, or the \
 post needs no reply (announcement, chit-chat, already answered), respond with \
 exactly: NO_REPLY
