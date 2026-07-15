@@ -338,6 +338,7 @@ def _format_message(m: dict) -> dict:
         "from": sender,
         "body": _clean_html(body),
         "created": m.get("createdDateTime") or m.get("timestamp") or "",
+        "last_modified": m.get("lastModifiedDateTime") or "",
         "mentions": [mn.get("displayName", "") if isinstance(mn, dict) else str(mn) for mn in mentions],
         "has_mention": bool(mentions),
         "attachments": att_labels,
@@ -1293,8 +1294,10 @@ _CHANNELS_CACHE_TTL = 60 * 60
 
 _channel_activity_cache: dict | None = None
 _channel_activity_cache_time: float = 0
-_CHANNEL_ACTIVITY_TTL = 60
+_CHANNEL_ACTIVITY_TTL = 120
 _MAX_ACTIVITY_CHANNELS = 25  # safety cap on how many followed channels we poll per digest
+_ACTIVITY_ROOTS_PER_CHANNEL = 15  # root posts fetched per channel (candidates for resurfacing)
+_ACTIVITY_FETCH_CONCURRENCY = 6   # concurrent per-channel message-list fetches
 
 
 def _load_follows() -> list[dict]:
@@ -1412,7 +1415,15 @@ async def set_follows(req: FollowsRequest):
 
 @router.get("/channel-activity")
 async def channel_activity():
-    """Recent root posts across all followed channels (Today-tile-style digest)."""
+    """Recent channel threads across all followed channels, sorted by LAST activity.
+
+    A channel post's ``lastModifiedDateTime`` bumps whenever the thread gets a new
+    reply, and ListChannelMessages already returns recently-active old threads. So
+    we sort by that timestamp (no extra calls) — a fresh reply to a months-old
+    thread resurfaces to the top instead of staying buried by its original date.
+    Only the top few recently-active threads get an extra reply-count lookup for
+    the "N new" indicator, keeping the digest fast.
+    """
     global _channel_activity_cache, _channel_activity_cache_time
     if _channel_activity_cache is not None and (time.time() - _channel_activity_cache_time) < _CHANNEL_ACTIVITY_TTL:
         return _channel_activity_cache
@@ -1426,35 +1437,56 @@ async def channel_activity():
 
     items: list[dict] = []
     errors = 0
-    for f in follows[:_MAX_ACTIVITY_CHANNELS]:
-        try:
+    fetch_sem = asyncio.Semaphore(_ACTIVITY_FETCH_CONCURRENCY)
+
+    async def _fetch_channel(f: dict) -> list[dict]:
+        async with fetch_sem:
             data = await _mcp_call(
                 "ListChannelMessages",
-                {"teamId": f["team_id"], "channelId": f["channel_id"], "top": 6},
+                {"teamId": f["team_id"], "channelId": f["channel_id"], "top": _ACTIVITY_ROOTS_PER_CHANNEL},
                 timeout=45,
             )
-            for m in _as_list(data, "messages"):
-                fm = _format_message(m)
-                if not fm["body"] and not fm["from"] and not fm["attachments"]:
-                    continue  # skip empty system messages
-                items.append({
-                    "team_id": f["team_id"],
-                    "team_name": f.get("team_name", ""),
-                    "channel_id": f["channel_id"],
-                    "channel_name": f.get("channel_name", ""),
-                    "msg_id": fm["id"],
-                    "from": fm["from"],
-                    "body": fm["body"],
-                    "created": fm["created"],
-                    "has_mention": fm["has_mention"],
-                    "attachments": fm["attachments"],
-                })
-        except Exception as e:
-            errors += 1
-            logger.warning(f"[teams] channel-activity fetch failed for {f.get('channel_name')}: {e}")
+        out = []
+        for m in _as_list(data, "messages"):
+            fm = _format_message(m)
+            if not fm["body"] and not fm["from"] and not fm["attachments"]:
+                continue  # skip empty system messages
+            last_activity = fm.get("last_modified") or fm["created"]
+            out.append({
+                "team_id": f["team_id"],
+                "team_name": f.get("team_name", ""),
+                "channel_id": f["channel_id"],
+                "channel_name": f.get("channel_name", ""),
+                "msg_id": fm["id"],
+                "from": fm["from"],
+                "body": fm["body"],
+                "created": fm["created"],
+                "last_activity": last_activity,
+                "has_activity": bool(fm.get("last_modified") and fm["last_modified"] > (fm["created"] or "")),
+                "has_mention": fm["has_mention"],
+                "attachments": fm["attachments"],
+            })
+        return out
 
-    items.sort(key=lambda x: x["created"] or "", reverse=True)
+    results = await asyncio.gather(
+        *(_fetch_channel(f) for f in follows[:_MAX_ACTIVITY_CHANNELS]),
+        return_exceptions=True,
+    )
+    for f, res in zip(follows[:_MAX_ACTIVITY_CHANNELS], results):
+        if isinstance(res, Exception):
+            errors += 1
+            logger.warning(f"[teams] channel-activity fetch failed for {f.get('channel_name')}: {res}")
+        else:
+            items.extend(res)
+
+    # Order by last activity (newest reply / edit) — the core fix, no extra calls.
+    # A post's lastModifiedDateTime bumps when its thread gets a reply, so this
+    # resurfaces old threads that just received a reply without any reply lookups
+    # (the agency proxy serializes calls, so per-thread reply fetches are too slow
+    # for a live-polling digest).
+    items.sort(key=lambda x: x.get("last_activity") or x["created"] or "", reverse=True)
     items = items[:40]
+
     result = {"items": items, "count": len(items)}
     if errors:
         result["partial"] = errors

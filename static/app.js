@@ -1093,20 +1093,28 @@ async function refreshChannelActivity(force) {
 function renderChannelActivity(items) {
     const list = document.getElementById('teams-channels-list');
     if (!list) return;
+    _channelActivityLast = items;
     if (!items.length) {
         list.innerHTML = `<p class="tile-placeholder" style="padding:8px 10px">No channel activity — <button onclick="showChannelSettings()" style="background:none;border:none;color:#a78bfa;cursor:pointer;font-size:inherit;text-decoration:underline">follow some channels</button></p>`;
         return;
     }
+    const seen = _getChannelSeen();
     list.innerHTML = items.map((it, i) => {
         _channelActivityItems[i] = it;
         const mentionTag = it.has_mention ? ' <span style="background:rgba(124,77,255,0.2);color:#a78bfa;font-size:0.6rem;padding:1px 4px;border-radius:3px">@you</span>' : '';
-        const timeStr = it.created ? formatTime(it.created) : '';
+        const timeStr = (it.last_activity || it.created) ? formatTime(it.last_activity || it.created) : '';
         const attTag = (it.attachments && it.attachments.length) ? ' 📎' : '';
+        // "new activity" = thread's last activity is newer than the last time we opened it
+        const isNew = !!it.last_activity && (it.last_activity > (seen[it.msg_id] || ''));
+        const newChip = isNew
+            ? ` <span title="New activity since you last opened this thread" style="background:rgba(124,77,255,0.25);color:#a78bfa;font-size:0.58rem;padding:1px 5px;border-radius:8px;white-space:nowrap">● new</span>` : '';
+        const repliedHint = (it.has_activity && !isNew)
+            ? ` <span title="Thread has replies" style="color:var(--text-faint);font-size:0.6rem">↩</span>` : '';
         return `
         <div class="mail-item" onclick="showChannelPost(${i})">
             <div class="flex justify-between items-start">
                 <div class="mail-from">📢 ${escHtml(it.channel_name || 'Channel')}${mentionTag}</div>
-                <span style="color:#888;font-size:0.7rem;white-space:nowrap">${timeStr}</span>
+                <span style="white-space:nowrap;display:flex;align-items:center;gap:4px"><span style="color:#888;font-size:0.7rem">${timeStr}</span>${newChip}${repliedHint}</span>
             </div>
             <div style="font-size:0.62rem;color:var(--text-faint);margin:1px 0 2px">${escHtml(it.team_name || '')}</div>
             <div class="mail-preview">${escHtml(it.from ? it.from + ': ' : '')}${escHtml(it.body || '')}${attTag}</div>
@@ -1115,10 +1123,25 @@ function renderChannelActivity(items) {
 }
 
 let _channelActivityItems = {};
+let _channelActivityLast = [];
+
+function _getChannelSeen() {
+    try { return JSON.parse(localStorage.getItem('dh_channel_seen') || '{}'); } catch (e) { return {}; }
+}
+function _markChannelThreadSeen(it) {
+    if (!it || !it.msg_id) return;
+    try {
+        const seen = _getChannelSeen();
+        seen[it.msg_id] = it.last_activity || it.created || new Date().toISOString();
+        localStorage.setItem('dh_channel_seen', JSON.stringify(seen));
+    } catch (e) { /* ignore */ }
+}
 
 async function showChannelPost(idx) {
     const it = _channelActivityItems[idx];
     if (!it) return;
+    _markChannelThreadSeen(it);
+    if (_channelActivityLast && _channelActivityLast.length) renderChannelActivity(_channelActivityLast);
     const modal = document.getElementById('channel-post-modal');
     const body = document.getElementById('channel-post-body');
     const header = `
