@@ -449,17 +449,45 @@ async def warm_chats():
 async def messages(chat_id: str):
     """Get messages from a specific chat (cached for 60s).
 
-    Uses SearchTeamMessagesQueryParameters via agency.exe to find messages
-    involving the chat members (agency.exe has no ListChatMessages tool).
+    Primary path is a direct ListChatMessages call (full, in-order thread).
+    Falls back to SearchTeamMessagesQueryParameters (KQL keyword search) only
+    if the direct call fails or returns nothing.
     """
     try:
         cached = _messages_cache.get(chat_id)
         if cached and (time.time() - cached["time"]) < cached.get("ttl", _MESSAGES_CACHE_TTL):
             return cached["data"]
-        data = await _search_fetch_messages(chat_id)
-        raw_msgs = data.get("messages", []) if isinstance(data, dict) else []
-        error = data.get("error") if isinstance(data, dict) else None
-        formatted_msgs = [_format_message(m) for m in raw_msgs]
+
+        # ── Primary: direct ListChatMessages (complete, in-order history) ──
+        # This returns the full recent thread. The KQL search below is a legacy
+        # fallback from when ListChatMessages timed out (IcM 810952328, since
+        # resolved); search only surfaces messages matching a member's name, so
+        # it silently drops messages in busy group chats. Prefer the direct call.
+        formatted_msgs = []
+        error = None
+        try:
+            direct = await _mcp_call("ListChatMessages", {"chatId": chat_id}, timeout=60.0)
+            raw_direct = direct.get("messages", []) if isinstance(direct, dict) else []
+            for m in raw_direct:
+                fm = _format_message(m)
+                # Skip Teams system events (call started/ended, members added) —
+                # they have no body text and no attachments.
+                if not fm["body"] and not fm["attachments"]:
+                    continue
+                formatted_msgs.append(fm)
+            # Newest first (matches the existing tile ordering).
+            formatted_msgs.sort(key=lambda x: x.get("created", ""), reverse=True)
+        except Exception as e:
+            logger.warning(f"[teams] Direct ListChatMessages failed for "
+                           f"{chat_id[:40]}… — falling back to search: {e}")
+
+        # ── Fallback: KQL keyword search (only if direct yielded nothing) ──
+        if not formatted_msgs:
+            data = await _search_fetch_messages(chat_id)
+            raw_msgs = data.get("messages", []) if isinstance(data, dict) else []
+            error = data.get("error") if isinstance(data, dict) else None
+            formatted_msgs = [_format_message(m) for m in raw_msgs]
+
         result = {"messages": formatted_msgs}
         if error:
             result["error"] = error
