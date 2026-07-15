@@ -306,8 +306,9 @@ def _assistant_signature() -> str:
     from routers import teams_router
     _, display = teams_router._get_current_user_hints()
     first = display.split()[0].title() if display and display.split() else ""
-    whose = f"{first}'s" if first else "my"
-    return f"— Sent on {whose} behalf by an AI assistant"
+    whose_poss = f"{first}'s" if first else "my"  # possessive owner ("Joe's" / "my")
+    pron = "his" if first else "my"               # "his AI assistant" / "my AI assistant"
+    return f"— Sent on {whose_poss} behalf by {pron} AI assistant"
 
 
 # ── Background scan loop ────────────────────────────────────
