@@ -258,6 +258,10 @@ Rules:
 - This is an internal Microsoft Teams org and these channels are internal. \
 Never suggest contacting or checking with Microsoft Support, opening a support \
 ticket, or reaching out to support — the audience IS Microsoft.
+- Pointing the poster to a different, better-suited internal Teams channel or \
+team is a valid, helpful reply — especially for questions that may lack public \
+documentation (e.g. "is there a private preview coming?"). Only do this if you \
+are confident such a channel exists; do NOT invent a channel name.
 - If you do not have enough context to answer accurately and helpfully, or the \
 post needs no reply (announcement, chit-chat, already answered), respond with \
 exactly: NO_REPLY
