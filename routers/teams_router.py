@@ -337,6 +337,7 @@ def _format_message(m: dict) -> dict:
         "id": m.get("id", ""),
         "from": sender,
         "body": _clean_html(body),
+        "subject": (m.get("subject") or "").strip(),
         "created": m.get("createdDateTime") or m.get("timestamp") or "",
         "last_modified": m.get("lastModifiedDateTime") or "",
         "mentions": [mn.get("displayName", "") if isinstance(mn, dict) else str(mn) for mn in mentions],
@@ -1523,10 +1524,82 @@ async def channel_activity():
     return result
 
 
-@router.get("/channel-post")
-async def channel_post(team_id: str, channel_id: str, message_id: str):
-    """Fetch replies to a specific channel post (for the post detail modal)."""
+# Persistent subject cache {message_id: subject} — subjects don't change, so
+# once resolved a post's title is served instantly on reopen. "" means "looked
+# up, no subject" so we don't re-search subject-less posts every time.
+_channel_subject_cache: dict[str, str] = {}
+
+
+async def _fetch_channel_post_subject(team_id: str, channel_id: str,
+                                      message_id: str, post_body: str = "") -> str:
+    """Resolve a channel post's subject (title) via the search API.
+
+    ListChannelMessages doesn't return subject, but the search resource does and
+    its ``id`` matches the channel message id. We search on a distinctive phrase
+    from the post body, then match the hit whose resource id == message_id.
+    Returns "" if there is no subject or the lookup fails. Cached by message_id.
+    """
+    if message_id in _channel_subject_cache:
+        return _channel_subject_cache[message_id]
+
+    plain = _clean_html(_body_text(post_body or ""))
+    words = [w for w in re.split(r"\s+", plain) if w]
+    if len(words) < 2:
+        _channel_subject_cache[message_id] = ""
+        return ""
+    query = " ".join(words[:10])
+
+    subject = ""
     try:
+        result = await _mcp_call("SearchTeamMessagesQueryParameters",
+                                 {"queryString": query, "size": 20}, timeout=45)
+        data = result
+        if isinstance(data, dict) and "rawResponse" in data:
+            try:
+                data = json.loads(data["rawResponse"])
+            except (json.JSONDecodeError, TypeError):
+                data = {}
+
+        def _walk(o):
+            if isinstance(o, dict):
+                res = o.get("resource")
+                if isinstance(res, dict) and str(res.get("id") or "") == str(message_id):
+                    return (res.get("subject") or "").strip()
+                for v in o.values():
+                    r = _walk(v)
+                    if r is not None:
+                        return r
+            elif isinstance(o, list):
+                for v in o:
+                    r = _walk(v)
+                    if r is not None:
+                        return r
+            return None
+
+        found = _walk(data)
+        if found is not None:
+            subject = found
+    except Exception as e:
+        logger.warning(f"[teams] subject lookup failed for {message_id}: {e}")
+        return ""  # transient — don't cache failures
+
+    _channel_subject_cache[message_id] = subject
+    return subject
+
+
+@router.get("/channel-post")
+async def channel_post(team_id: str, channel_id: str, message_id: str, post_body: str = ""):
+    """Fetch replies to a specific channel post (for the post detail modal).
+
+    Also resolves the post's *subject* (title). agency's fast ListChannelMessages
+    projection omits subject, so we look it up on demand via the search API and
+    cache it by message_id (subjects don't change). This is why the tile list
+    doesn't show subjects (would need one slow search per item) but the modal does.
+    """
+    try:
+        subject_task = asyncio.create_task(
+            _fetch_channel_post_subject(team_id, channel_id, message_id, post_body)
+        )
         data = await _mcp_call(
             "ListChannelMessageReplies",
             {"teamId": team_id, "channelId": channel_id, "messageId": message_id, "maxReplies": 50},
@@ -1537,7 +1610,11 @@ async def channel_post(team_id: str, channel_id: str, message_id: str):
             raw = data.get("messages") or []
         replies = [_format_message(r) for r in (raw or [])]
         replies.sort(key=lambda x: x["created"] or "")  # oldest first
-        return {"replies": replies}
+        try:
+            subject = await subject_task
+        except Exception:
+            subject = ""
+        return {"replies": replies, "subject": subject}
     except HTTPException:
         raise
     except Exception as e:

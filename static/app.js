@@ -1144,25 +1144,29 @@ async function showChannelPost(idx) {
     if (_channelActivityLast && _channelActivityLast.length) renderChannelActivity(_channelActivityLast);
     const modal = document.getElementById('channel-post-modal');
     const body = document.getElementById('channel-post-body');
-    const header = `
+    const buildHeader = (subject) => `
         <div style="margin-bottom:10px">
             <div style="font-weight:600">📢 ${escHtml(it.channel_name)}</div>
             <div style="font-size:0.7rem;color:var(--text-faint)">${escHtml(it.team_name)}</div>
         </div>
         <div style="padding:10px 12px;border:1px solid rgba(128,128,128,0.18);border-radius:8px;margin-bottom:10px">
+            ${subject ? `<div style="font-weight:600;font-size:0.9rem;color:var(--text-primary);margin-bottom:4px">${escHtml(subject)}</div>` : ''}
             <div style="display:flex;justify-content:space-between">
                 <span style="color:#a78bfa;font-weight:500;font-size:0.85rem">${escHtml(it.from || 'Someone')}</span>
                 <span style="color:#888;font-size:0.7rem">${formatTime(it.created)}</span>
             </div>
             <div style="color:var(--text-primary);font-size:0.85rem;margin-top:4px">${escHtml(it.body || '')}</div>
         </div>`;
+    const header = buildHeader(it.subject || '');
     body.innerHTML = header + `<div><p class="tile-placeholder" style="padding:16px;text-align:center;animation:pulse 1.5s infinite">Loading replies…</p></div>`;
     modal.classList.remove('hidden');
     let repliesHtml = '';
+    let subject = it.subject || '';
     try {
-        const url = `/api/teams/channel-post?team_id=${encodeURIComponent(it.team_id)}&channel_id=${encodeURIComponent(it.channel_id)}&message_id=${encodeURIComponent(it.msg_id)}`;
+        const url = `/api/teams/channel-post?team_id=${encodeURIComponent(it.team_id)}&channel_id=${encodeURIComponent(it.channel_id)}&message_id=${encodeURIComponent(it.msg_id)}&post_body=${encodeURIComponent(it.body || '')}`;
         const resp = await fetch(url);
         const data = await resp.json();
+        if (data.subject) { subject = data.subject; it.subject = data.subject; }
         const replies = data.replies || [];
         if (replies.length) {
             repliesHtml = `<div style="font-size:0.7rem;color:var(--text-faint);margin:6px 0">${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}</div>` + replies.map(r => `
@@ -1181,7 +1185,7 @@ async function showChannelPost(idx) {
     } catch (e) {
         repliesHtml = `<p style="color:#f87171;font-size:0.8rem;padding:8px">Failed to load replies</p>`;
     }
-    body.innerHTML = header +
+    body.innerHTML = buildHeader(subject) +
         `<div>${repliesHtml}</div>` +
         `<div style="margin-top:12px;display:flex;gap:8px;position:sticky;bottom:-24px;background:var(--tile-bg);padding:8px 0">
             <input type="text" id="channel-reply-input" placeholder="Reply in channel…" class="modal-input" style="margin:0;flex:1"
