@@ -109,6 +109,13 @@
                     </div>
                 </div>
                 <div class="tile-content" style="display:flex;flex-direction:column;gap:0;overflow-y:auto">
+                    <div id="teams-pinned-section" style="display:none">
+                        <div class="teams-section-hdr" onclick="toggleTeamsSection('pinned')">
+                            <span>📌 Pinned Conversations</span>
+                            <span id="teams-pinned-caret" class="teams-sec-caret">▼</span>
+                        </div>
+                        <div id="teams-pinned-list"></div>
+                    </div>
                     <div id="teams-channels-section">
                         <div class="teams-section-hdr" onclick="toggleTeamsSection('channels')">
                             <span>📢 Channels</span>

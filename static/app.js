@@ -1018,12 +1018,14 @@ function renderTeams(chats) {
         const typeIcon = _chatIcon(c.chat_type);
         const unread = c.has_unread ? ' style="border-left:3px solid #a78bfa"' : '';
         const timeStr = c.last_time ? formatTime(c.last_time) : '';
+        const pinned = isPinned('chat:' + c.id);
         return `
         <div class="mail-item"${unread} onclick="showChatDetail('${escAttr(c.id)}', '${escAttr(c.topic)}')">
             <div class="flex justify-between items-start">
                 <div class="mail-from">${typeIcon} ${escHtml(c.topic || 'Chat')}${c.has_unread ? ' <span style="color:#a78bfa;font-size:0.7rem">● new</span>' : ''}</div>
                 <span style="display:flex;align-items:center;gap:6px;white-space:nowrap">
                     <span style="color:#888;font-size:0.7rem">${timeStr}</span>
+                    <button onclick="event.stopPropagation();togglePinChat('${escAttr(c.id)}')" title="${pinned ? 'Unpin' : 'Pin to top'}" style="background:none;border:none;cursor:pointer;font-size:0.72rem;padding:0 2px;${pinned ? '' : 'opacity:0.45'}">📌</button>
                     <button onclick="event.stopPropagation();hideTeamsChat('${escAttr(c.id)}')" title="Hide this chat" style="background:none;border:none;color:#666;cursor:pointer;font-size:0.7rem;padding:0 2px">✕</button>
                 </span>
             </div>
@@ -1033,13 +1035,14 @@ function renderTeams(chats) {
     if (hiddenCount > 0) {
         list.innerHTML += `<div style="text-align:center;padding:6px"><button onclick="showHiddenChatsModal()" style="background:none;border:none;color:#888;cursor:pointer;font-size:0.7rem">${hiddenCount} hidden chat${hiddenCount > 1 ? 's' : ''} — manage</button></div>`;
     }
+    renderPinnedConversations();
 }
 
 // ─── Teams Channels (activity + follow settings) ───────────
 let _channelActivityLastJson = '';
 let _channelActivitySyncing = false;
 
-const _TEAMS_SECTIONS = { channels: 'teams-channels-list', chats: 'teams-list' };
+const _TEAMS_SECTIONS = { pinned: 'teams-pinned-list', channels: 'teams-channels-list', chats: 'teams-list' };
 
 function toggleTeamsSection(which) {
     const list = document.getElementById(_TEAMS_SECTIONS[which]);
@@ -1110,16 +1113,18 @@ function renderChannelActivity(items) {
             ? ` <span title="New activity since you last opened this thread" style="background:rgba(124,77,255,0.25);color:#a78bfa;font-size:0.58rem;padding:1px 5px;border-radius:8px;white-space:nowrap">● new</span>` : '';
         const repliedHint = (it.has_activity && !isNew)
             ? ` <span title="Thread has replies" style="color:var(--text-faint);font-size:0.6rem">↩</span>` : '';
+        const pinned = isPinned('channel:' + it.msg_id);
         return `
         <div class="mail-item" onclick="showChannelPost(${i})">
             <div class="flex justify-between items-start">
                 <div class="mail-from">📢 ${escHtml(it.channel_name || 'Channel')}${mentionTag}</div>
-                <span style="white-space:nowrap;display:flex;align-items:center;gap:4px"><span style="color:#888;font-size:0.7rem">${timeStr}</span>${newChip}${repliedHint}</span>
+                <span style="white-space:nowrap;display:flex;align-items:center;gap:4px"><span style="color:#888;font-size:0.7rem">${timeStr}</span>${newChip}${repliedHint}<button onclick="event.stopPropagation();togglePinChannelById('${escAttr(it.msg_id)}')" title="${pinned ? 'Unpin' : 'Pin to top'}" style="background:none;border:none;cursor:pointer;font-size:0.72rem;padding:0 2px;${pinned ? '' : 'opacity:0.45'}">📌</button></span>
             </div>
             <div style="font-size:0.62rem;color:var(--text-faint);margin:1px 0 2px">${escHtml(it.team_name || '')}</div>
             <div class="mail-preview">${escHtml(it.from ? it.from + ': ' : '')}${escHtml(it.body || '')}${attTag}</div>
         </div>`;
     }).join('');
+    renderPinnedConversations();
 }
 
 let _channelActivityItems = {};
@@ -1137,9 +1142,123 @@ function _markChannelThreadSeen(it) {
     } catch (e) { /* ignore */ }
 }
 
+// ─── Pinned Conversations (client-side, localStorage) ───────
+// A pin is a snapshot object: chats -> {type:'chat', id, topic, chat_type};
+// channel threads -> {type:'channel', team_id, channel_id, channel_name,
+// team_name, msg_id, from, body, subject, created, last_activity}.
+function _getPins() {
+    try { return JSON.parse(localStorage.getItem('dh_teams_pins') || '[]'); } catch (e) { return []; }
+}
+function _savePins(pins) {
+    try { localStorage.setItem('dh_teams_pins', JSON.stringify(pins)); } catch (e) {}
+}
+function _pinKey(item) {
+    return item.type === 'chat' ? 'chat:' + item.id : 'channel:' + item.msg_id;
+}
+function isPinned(key) {
+    return _getPins().some(p => _pinKey(p) === key);
+}
+function togglePin(item) {
+    if (!item) return;
+    const key = _pinKey(item);
+    const pins = _getPins();
+    const idx = pins.findIndex(p => _pinKey(p) === key);
+    if (idx >= 0) {
+        pins.splice(idx, 1);
+        showToast('Unpinned');
+    } else {
+        pins.unshift(item);
+        showToast('Pinned to top');
+    }
+    _savePins(pins);
+    renderPinnedConversations();
+    // Refresh the source lists so their pin icons update.
+    if (_teamsAllChats && _teamsAllChats.length) renderTeams(_teamsAllChats);
+    if (_channelActivityLast && _channelActivityLast.length) renderChannelActivity(_channelActivityLast);
+}
+function togglePinChat(id) {
+    const c = (_teamsAllChats || []).find(x => x.id === id);
+    if (c) togglePin({ type: 'chat', id: c.id, topic: c.topic, chat_type: c.chat_type });
+    else togglePin({ type: 'chat', id, topic: 'Chat', chat_type: '' });
+}
+function togglePinChannelById(msgId) {
+    const it = (_channelActivityLast || []).find(x => x.msg_id === msgId);
+    if (it) togglePin({
+        type: 'channel', team_id: it.team_id, team_name: it.team_name,
+        channel_id: it.channel_id, channel_name: it.channel_name,
+        msg_id: it.msg_id, from: it.from, body: it.body, subject: it.subject || '',
+        created: it.created, last_activity: it.last_activity,
+    });
+}
+
+function renderPinnedConversations() {
+    const section = document.getElementById('teams-pinned-section');
+    const list = document.getElementById('teams-pinned-list');
+    if (!section || !list) return;
+    const pins = _getPins();
+    if (!pins.length) { section.style.display = 'none'; return; }
+    section.style.display = '';
+    list.innerHTML = pins.map((p, i) => {
+        if (p.type === 'chat') {
+            // Enrich with fresh chat data when available.
+            const live = (_teamsAllChats || []).find(c => c.id === p.id);
+            const topic = (live && live.topic) || p.topic || 'Chat';
+            const typeIcon = _chatIcon((live && live.chat_type) || p.chat_type);
+            const lastFrom = live ? (live.last_from ? live.last_from + ': ' : '') : '';
+            const lastMsg = live ? (live.last_message || '') : '';
+            const timeStr = live && live.last_time ? formatTime(live.last_time) : '';
+            const unread = live && live.has_unread;
+            return `
+            <div class="mail-item"${unread ? ' style="border-left:3px solid #a78bfa"' : ''} onclick="showChatDetail('${escAttr(p.id)}', '${escAttr(topic)}')">
+                <div class="flex justify-between items-start">
+                    <div class="mail-from">${typeIcon} ${escHtml(topic)}${unread ? ' <span style="color:#a78bfa;font-size:0.7rem">● new</span>' : ''}</div>
+                    <span style="display:flex;align-items:center;gap:6px;white-space:nowrap">
+                        <span style="color:#888;font-size:0.7rem">${timeStr}</span>
+                        <button onclick="event.stopPropagation();togglePinChat('${escAttr(p.id)}')" title="Unpin" style="background:none;border:none;cursor:pointer;font-size:0.72rem;padding:0 2px">📌</button>
+                    </span>
+                </div>
+                <div class="mail-preview">${escHtml(lastFrom)}${escHtml(lastMsg)}</div>
+            </div>`;
+        }
+        // channel thread
+        const live = (_channelActivityLast || []).find(c => c.msg_id === p.msg_id) || p;
+        const title = live.subject || p.subject || live.channel_name || 'Channel';
+        const timeStr = (live.last_activity || live.created) ? formatTime(live.last_activity || live.created) : '';
+        return `
+        <div class="mail-item" onclick="openPinnedChannel(${i})">
+            <div class="flex justify-between items-start">
+                <div class="mail-from">📢 ${escHtml(title)}</div>
+                <span style="display:flex;align-items:center;gap:6px;white-space:nowrap">
+                    <span style="color:#888;font-size:0.7rem">${timeStr}</span>
+                    <button onclick="event.stopPropagation();togglePinChannelById('${escAttr(p.msg_id)}')" title="Unpin" style="background:none;border:none;cursor:pointer;font-size:0.72rem;padding:0 2px">📌</button>
+                </span>
+            </div>
+            <div style="font-size:0.62rem;color:var(--text-faint);margin:1px 0 2px">${escHtml(live.channel_name || '')}${live.team_name ? ' · ' + escHtml(live.team_name) : ''}</div>
+            <div class="mail-preview">${escHtml(live.from ? live.from + ': ' : '')}${escHtml(live.body || '')}</div>
+        </div>`;
+    }).join('');
+}
+
+function openPinnedChannel(i) {
+    const pins = _getPins();
+    const p = pins[i];
+    if (!p || p.type !== 'channel') return;
+    // Prefer live data (fresh subject/replies) if the thread is in the feed.
+    const live = (_channelActivityLast || []).find(c => c.msg_id === p.msg_id);
+    openChannelPost(live || p);
+}
+
 async function showChannelPost(idx) {
     const it = _channelActivityItems[idx];
     if (!it) return;
+    return openChannelPost(it);
+}
+
+let _activeChannelPost = null;
+
+async function openChannelPost(it) {
+    if (!it) return;
+    _activeChannelPost = it;
     _markChannelThreadSeen(it);
     if (_channelActivityLast && _channelActivityLast.length) renderChannelActivity(_channelActivityLast);
     const modal = document.getElementById('channel-post-modal');
@@ -1185,18 +1304,38 @@ async function showChannelPost(idx) {
     } catch (e) {
         repliesHtml = `<p style="color:#f87171;font-size:0.8rem;padding:8px">Failed to load replies</p>`;
     }
+    const pinKey = 'channel:' + it.msg_id;
+    const pinned = isPinned(pinKey);
     body.innerHTML = buildHeader(subject) +
         `<div>${repliesHtml}</div>` +
         `<div style="margin-top:12px;display:flex;gap:8px;position:sticky;bottom:-24px;background:var(--tile-bg);padding:8px 0">
             <input type="text" id="channel-reply-input" placeholder="Reply in channel…" class="modal-input" style="margin:0;flex:1"
-                   autocomplete="off" onkeydown="if(event.key==='Enter'){sendChannelReply(${idx});}">
-            <button onclick="draftChannelReply(${idx})" class="btn-sm" id="channel-draft-btn" title="Let Copilot suggest a reply">✨ Draft</button>
-            <button onclick="sendChannelReply(${idx})" class="btn-sm btn-primary">Reply</button>
+                   autocomplete="off" onkeydown="if(event.key==='Enter'){sendChannelReply();}">
+            <button onclick="toggleChannelPin()" class="btn-sm" id="channel-pin-btn" title="${pinned ? 'Unpin this conversation' : 'Pin this conversation'}">${pinned ? '📌 Pinned' : '📌 Pin'}</button>
+            <button onclick="draftChannelReply()" class="btn-sm" id="channel-draft-btn" title="Let Copilot suggest a reply">✨ Draft</button>
+            <button onclick="sendChannelReply()" class="btn-sm btn-primary">Reply</button>
         </div>`;
 }
 
-async function draftChannelReply(idx) {
-    const it = _channelActivityItems[idx];
+function toggleChannelPin() {
+    const it = _activeChannelPost;
+    if (!it) return;
+    togglePin({
+        type: 'channel', team_id: it.team_id, team_name: it.team_name,
+        channel_id: it.channel_id, channel_name: it.channel_name,
+        msg_id: it.msg_id, from: it.from, body: it.body, subject: it.subject || '',
+        created: it.created, last_activity: it.last_activity,
+    });
+    const btn = document.getElementById('channel-pin-btn');
+    if (btn) {
+        const pinned = isPinned('channel:' + it.msg_id);
+        btn.textContent = pinned ? '📌 Pinned' : '📌 Pin';
+        btn.title = pinned ? 'Unpin this conversation' : 'Pin this conversation';
+    }
+}
+
+async function draftChannelReply() {
+    const it = _activeChannelPost;
     const input = document.getElementById('channel-reply-input');
     const btn = document.getElementById('channel-draft-btn');
     if (!it || !input) return;
@@ -1227,8 +1366,8 @@ async function draftChannelReply(idx) {
     }
 }
 
-async function sendChannelReply(idx) {
-    const it = _channelActivityItems[idx];
+async function sendChannelReply() {
+    const it = _activeChannelPost;
     const input = document.getElementById('channel-reply-input');
     if (!it || !input) return;
     const content = input.value.trim();
@@ -1643,6 +1782,7 @@ async function showChatDetail(chatId, topic, messagesUrl) {
             }).join('');
         }
 
+        const _chatPinned = isPinned('chat:' + chatId);
         body.innerHTML = `
             <h3 style="margin-bottom:12px">${escHtml(topic || 'Chat')}</h3>
             <div style="max-height:400px;overflow-y:auto;border:1px solid rgba(255,255,255,0.08);border-radius:8px">
@@ -1651,6 +1791,7 @@ async function showChatDetail(chatId, topic, messagesUrl) {
             <div style="margin-top:12px;display:flex;gap:8px">
                 <input type="text" id="teams-reply-input" placeholder="Type a message..." class="modal-input" style="margin:0;flex:1"
                                     autocomplete="off" onkeydown="if(event.key==='Enter'){sendTeamsMessage('${escAttr(chatId)}');}">
+                <button onclick="togglePinChat('${escAttr(chatId)}');showChatDetail('${escAttr(chatId)}','${escAttr(topic)}'${messagesUrl ? `,'${escAttr(messagesUrl)}'` : ''})" class="btn-sm" title="${_chatPinned ? 'Unpin this conversation' : 'Pin this conversation'}">${_chatPinned ? '📌 Pinned' : '📌 Pin'}</button>
                 <button onclick="sendTeamsMessage('${escAttr(chatId)}')" class="btn-sm btn-primary">Send</button>
             </div>
         `;
@@ -1929,6 +2070,7 @@ function loadAllData() {
     refreshChannelActivity();
     refreshDraftsBadge();
     applyTeamsSectionState();
+    renderPinnedConversations();
     refreshFiles();
     refreshAiStats();
 }
