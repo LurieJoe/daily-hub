@@ -1020,7 +1020,7 @@ function renderTeams(chats) {
         const timeStr = c.last_time ? formatTime(c.last_time) : '';
         const pinned = isPinned('chat:' + c.id);
         return `
-        <div class="mail-item"${unread} onclick="showChatDetail('${escAttr(c.id)}', '${escAttr(c.topic)}')">
+        <div class="mail-item"${unread} onclick="showChatDetail('${escJs(c.id)}', '${escJs(c.topic)}')">
             <div class="flex justify-between items-start">
                 <div class="mail-from">${typeIcon} ${escHtml(c.topic || 'Chat')}${c.has_unread ? ' <span style="color:#a78bfa;font-size:0.7rem">● new</span>' : ''}</div>
                 <span style="display:flex;align-items:center;gap:6px;white-space:nowrap">
@@ -1209,7 +1209,7 @@ function renderPinnedConversations() {
             const timeStr = live && live.last_time ? formatTime(live.last_time) : '';
             const unread = live && live.has_unread;
             return `
-            <div class="mail-item"${unread ? ' style="border-left:3px solid #a78bfa"' : ''} onclick="showChatDetail('${escAttr(p.id)}', '${escAttr(topic)}')">
+            <div class="mail-item"${unread ? ' style="border-left:3px solid #a78bfa"' : ''} onclick="showChatDetail('${escJs(p.id)}', '${escJs(topic)}')">
                 <div class="flex justify-between items-start">
                     <div class="mail-from">${typeIcon} ${escHtml(topic)}${unread ? ' <span style="color:#a78bfa;font-size:0.7rem">● new</span>' : ''}</div>
                     <span style="display:flex;align-items:center;gap:6px;white-space:nowrap">
@@ -1761,7 +1761,7 @@ async function showChatDetail(chatId, topic, messagesUrl) {
         if (errorMsg && messages.length === 0) {
             content = `<div style="padding:24px;text-align:center">
                 <p style="color:#fbbf24;margin-bottom:12px">${escHtml(errorMsg)}</p>
-                <button onclick="showChatDetail('${escAttr(chatId)}', '${escAttr(topic)}', '${escAttr(fetchUrl)}')" class="btn-sm" style="background:rgba(255,255,255,0.1);color:#a78bfa;border:1px solid rgba(167,139,250,0.3)">↻ Retry</button>
+                <button onclick="showChatDetail('${escJs(chatId)}', '${escJs(topic)}', '${escJs(fetchUrl)}')" class="btn-sm" style="background:rgba(255,255,255,0.1);color:#a78bfa;border:1px solid rgba(167,139,250,0.3)">↻ Retry</button>
             </div>`;
         } else if (messages.length === 0) {
             content = '<p style="color:#888;padding:16px">No messages</p>';
@@ -1791,7 +1791,7 @@ async function showChatDetail(chatId, topic, messagesUrl) {
             <div style="margin-top:12px;display:flex;gap:8px">
                 <input type="text" id="teams-reply-input" placeholder="Type a message..." class="modal-input" style="margin:0;flex:1"
                                     autocomplete="off" onkeydown="if(event.key==='Enter'){sendTeamsMessage('${escAttr(chatId)}');}">
-                <button onclick="togglePinChat('${escAttr(chatId)}');showChatDetail('${escAttr(chatId)}','${escAttr(topic)}'${messagesUrl ? `,'${escAttr(messagesUrl)}'` : ''})" class="btn-sm" title="${_chatPinned ? 'Unpin this conversation' : 'Pin this conversation'}">${_chatPinned ? '📌 Pinned' : '📌 Pin'}</button>
+                <button onclick="togglePinChat('${escJs(chatId)}');showChatDetail('${escJs(chatId)}','${escJs(topic)}'${messagesUrl ? `,'${escJs(messagesUrl)}'` : ''})" class="btn-sm" title="${_chatPinned ? 'Unpin this conversation' : 'Pin this conversation'}">${_chatPinned ? '📌 Pinned' : '📌 Pin'}</button>
                 <button onclick="sendTeamsMessage('${escAttr(chatId)}')" class="btn-sm btn-primary">Send</button>
             </div>
         `;
@@ -1864,8 +1864,6 @@ async function sendNewTeamsChat() {
         showToast('Error: ' + e.message);
     }
 }
-
-function escAttr(s) { return (s || '').replace(/'/g, "\\'").replace(/"/g, '&quot;'); }
 
 // ── Teams: natural language send ─────────────────────────
 async function sendTeamsQuick() {
@@ -2130,6 +2128,22 @@ function escHtml(s) {
 
 function escAttr(s) {
     return escHtml(s).replace(/'/g, '&#39;');
+}
+
+// Escape a value for use inside a SINGLE-QUOTED JS string in an inline on*
+// handler (e.g. onclick="fn('${escJs(x)}')"). The browser HTML-decodes the
+// attribute BEFORE the JS parser runs, so HTML-entity escaping (escAttr) does
+// NOT protect the JS string: an apostrophe like "Aaron's" decodes back to '
+// and terminates the literal, throwing a SyntaxError so the handler silently
+// does nothing. Escape the JS metacharacters (\ and ') and &quot; the double
+// quote so the outer double-quoted attribute stays intact.
+function escJs(s) {
+    return (s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/\r?\n/g, ' ');
 }
 
 function _writeMailFrame(bodyContent, contentType) {
