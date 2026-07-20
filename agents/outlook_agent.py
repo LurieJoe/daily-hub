@@ -8,6 +8,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -84,13 +85,19 @@ _PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001F"
 _current_user_upn_cache: str | None = None
 
 
-def _sender_smtp(msg, default: str = "unknown") -> str:
-    """Sender SMTP address without tripping the OOM address-information guard."""
+def _sender_smtp(msg, default: str = "unknown", allow_representing: bool = True) -> str:
+    """Sender SMTP address without tripping the OOM address-information guard.
+
+    PR_SENDER_SMTP (0x5D01001F) is whitelisted and safe. PR_SENT_REPRESENTING_SMTP
+    (0x5D02001F) is guarded on meeting items (it resolves the organizer), so callers
+    handling meeting requests/responses must pass allow_representing=False.
+    """
     try:
         pa = msg.PropertyAccessor
     except Exception:
         return default
-    for tag in (_PR_SENDER_SMTP, _PR_SENT_REPRESENTING_SMTP):
+    tags = (_PR_SENDER_SMTP, _PR_SENT_REPRESENTING_SMTP) if allow_representing else (_PR_SENDER_SMTP,)
+    for tag in tags:
         try:
             val = pa.GetProperty(tag)
         except Exception:
@@ -109,6 +116,25 @@ def _recipient_smtp(recipient, default: str = "") -> str:
     if val and "@" in str(val):
         return str(val)
     return default
+
+
+def _name_from_smtp(addr: str) -> str:
+    """Best-effort display name derived from an SMTP local-part (no OOM guard).
+
+    Recipient.Name / display-name proptags are guarded, so we synthesize a name
+    from the whitelisted SMTP address, e.g. joe.lurie@microsoft.com -> "Joe Lurie".
+    """
+    if not addr or "@" not in addr:
+        return addr or ""
+    local = addr.split("@", 1)[0]
+    parts = [p for p in re.split(r"[._\-]+", local) if p]
+    return " ".join(p.capitalize() for p in parts) or addr
+
+
+def _recipient_entry(recipient) -> dict:
+    """Recipient {emailAddress:{address,name}} using only the whitelisted SMTP proptag."""
+    addr = _recipient_smtp(recipient)
+    return {"emailAddress": {"address": addr, "name": _name_from_smtp(addr)}}
 
 
 def _current_user_upn() -> str:
@@ -207,17 +233,37 @@ def get_current_user_name() -> str | None:
     return get_user_identity().get("name")
 
 
+_mention_names_cache: tuple[str, str] | None = None
+
+
+def _mention_names() -> tuple[str, str]:
+    """(display_name_lower, email_prefix_lower) for @mention matching.
+
+    Uses the cached Windows/Entra identity — never touches ns.CurrentUser.Name,
+    which trips Outlook's Object Model Guard on this managed device when read on
+    the background poll loop for every message.
+    """
+    global _mention_names_cache
+    if _mention_names_cache is None:
+        name = (_windows_display_name() or "").lower()
+        upn = _current_user_upn().lower()
+        prefix = upn.split("@", 1)[0] if "@" in upn else ""
+        _mention_names_cache = (name, prefix)
+    return _mention_names_cache
+
+
 def _check_mention(ns, body_text: str) -> bool:
-    """Check if current user is @mentioned in the email body."""
+    """Check if current user is @mentioned in the email body (no OOM guard)."""
     try:
-        user_email = _current_user_upn().lower()
-        user_name = getattr(ns.CurrentUser, "Name", "").lower()
+        user_name, email_prefix = _mention_names()
         body_lower = body_text.lower()
-        # Check for @name or @firstname or @email-prefix
-        has_at_name = f"@{user_name}" in body_lower
-        has_at_firstname = f"@{user_name.split()[0]}" in body_lower if user_name and ' ' in user_name else False
-        has_at_email = f"@{user_email.split('@')[0]}" in body_lower if user_email and '@' in user_email else False
-        return has_at_name or has_at_firstname or has_at_email
+        if user_name and f"@{user_name}" in body_lower:
+            return True
+        if user_name and " " in user_name and f"@{user_name.split()[0]}" in body_lower:
+            return True
+        if email_prefix and f"@{email_prefix}" in body_lower:
+            return True
+        return False
     except Exception:
         return False
 
@@ -364,11 +410,12 @@ def _poll_inbox_sync() -> list[dict]:
                         meeting_response_type = "tentative"
                 # Check if user is @mentioned
                 has_mention = _check_mention(ns, msg.Body or "")
-                
+                _is_mtg = is_meeting_request or is_meeting_response or is_cancellation
+
                 results.append({
                     "id": msg.EntryID,
                     "subject": msg.Subject or "(no subject)",
-                    "from": _sender_smtp(msg),
+                    "from": _sender_smtp(msg, allow_representing=not _is_mtg),
                     "from_name": getattr(msg, "SenderName", ""),
                     "received": _com_date_to_iso(msg.ReceivedTime),
                     "preview": (msg.Body or "")[:500].replace("\r\n", " "),
@@ -412,7 +459,7 @@ def _poll_inbox_sync() -> list[dict]:
                     results.append({
                         "id": msg.EntryID,
                         "subject": msg.Subject or "(no subject)",
-                        "from": _sender_smtp(msg),
+                        "from": _sender_smtp(msg, allow_representing=False),
                         "from_name": getattr(msg, "SenderName", ""),
                         "received": _com_date_to_iso(msg.ReceivedTime),
                         "preview": (msg.Body or "")[:500].replace("\r\n", " "),
@@ -498,8 +545,8 @@ def _get_inbox_sync(top: int = 20, skip: int = 0) -> list[dict]:
                             "start": start_iso,
                             "end": end_iso,
                             "location": getattr(appt, "Location", "") or "",
-                            "organizer": getattr(appt, "Organizer", "") or "",
-                            "requiredAttendees": getattr(appt, "RequiredAttendees", "") or "",
+                            "organizer": _sender_smtp(msg, "", allow_representing=False),  # meeting sender; representing SMTP is guarded
+                            "requiredAttendees": "",  # omitted: RequiredAttendees is guarded (OOM prompt)
                             "conflicts": conflicts,
                         }
                 except Exception:
@@ -511,7 +558,7 @@ def _get_inbox_sync(top: int = 20, skip: int = 0) -> list[dict]:
                 "conversationIndex": getattr(msg, "ConversationIndex", "") or "",
                 "from": {
                     "emailAddress": {
-                        "address": _sender_smtp(msg),
+                        "address": _sender_smtp(msg, allow_representing=not is_meeting),
                         "name": getattr(msg, "SenderName", ""),
                     }
                 },
@@ -564,8 +611,8 @@ def _get_inbox_sync(top: int = 20, skip: int = 0) -> list[dict]:
                             "start": start_iso,
                             "end": end_iso,
                             "location": getattr(appt, "Location", "") or "",
-                            "organizer": getattr(appt, "Organizer", "") or "",
-                            "requiredAttendees": getattr(appt, "RequiredAttendees", "") or "",
+                            "organizer": _sender_smtp(msg, "", allow_representing=False),  # meeting sender; representing SMTP is guarded
+                            "requiredAttendees": "",  # omitted: RequiredAttendees is guarded (OOM prompt)
                             "conflicts": conflicts,
                         }
                 except Exception:
@@ -578,7 +625,7 @@ def _get_inbox_sync(top: int = 20, skip: int = 0) -> list[dict]:
                     "conversationIndex": getattr(msg, "ConversationIndex", "") or "",
                     "from": {
                         "emailAddress": {
-                            "address": _sender_smtp(msg),
+                            "address": _sender_smtp(msg, allow_representing=False),
                             "name": getattr(msg, "SenderName", ""),
                         }
                     },
@@ -613,17 +660,18 @@ async def get_message(token: str = None, message_id: str = "") -> dict:
 def _get_message_sync(entry_id: str) -> dict:
     ns = _get_outlook()
     msg = ns.GetItemFromID(entry_id)
+    _mtg = (getattr(msg, "MessageClass", "") or "").startswith("IPM.Schedule.Meeting")
     return {
         "id": msg.EntryID,
         "subject": msg.Subject or "(no subject)",
         "from": {
             "emailAddress": {
-                "address": _sender_smtp(msg, ""),
+                "address": _sender_smtp(msg, "", allow_representing=not _mtg),
                 "name": getattr(msg, "SenderName", ""),
             }
         },
         "toRecipients": [
-            {"emailAddress": {"address": _recipient_smtp(r), "name": r.Name}}
+            _recipient_entry(r)
             for r in msg.Recipients
         ],
         "receivedDateTime": _com_date_to_iso(msg.ReceivedTime),
@@ -950,7 +998,7 @@ def _search_inbox_sync(query: str, top: int = 20) -> list[dict]:
                 "conversationTopic": getattr(msg, "ConversationTopic", "") or "",
                 "from": {
                     "emailAddress": {
-                        "address": _sender_smtp(msg),
+                        "address": _sender_smtp(msg, allow_representing=not (is_meeting_request or is_meeting_response or is_cancellation)),
                         "name": getattr(msg, "SenderName", ""),
                     }
                 },
@@ -1083,7 +1131,7 @@ def _get_sent_awaiting_reply_sync() -> list[dict]:
                     "id": msg.EntryID,
                     "subject": msg.Subject or "(no subject)",
                     "to": [
-                        {"emailAddress": {"address": _recipient_smtp(r), "name": r.Name}}
+                        _recipient_entry(r)
                         for r in msg.Recipients
                     ],
                     "sentDateTime": _com_date_to_iso(sent_date),
@@ -1121,12 +1169,13 @@ def _get_flagged_emails_sync() -> list[dict]:
                 if flag_status != 2:
                     continue
                 
+                _mtg = (getattr(msg, "MessageClass", "") or "").startswith("IPM.Schedule.Meeting")
                 results.append({
                     "id": msg.EntryID,
                     "subject": msg.Subject or "(no subject)",
                     "from": {
                         "emailAddress": {
-                            "address": _sender_smtp(msg),
+                            "address": _sender_smtp(msg, allow_representing=not _mtg),
                             "name": getattr(msg, "SenderName", ""),
                         }
                     },

@@ -144,22 +144,28 @@ def _get_calendar_items_sync(start_date: datetime, end_date: datetime) -> list[d
             results = []
             for appt in filtered:
                 try:
-                    body = _safe_body(appt)
+                    # No Body / organizer reads here: on this managed device every
+                    # AppointmentItem.Body and organizer-address read trips the OOM
+                    # guard (even the SMTP proptag, even self-organized items), which
+                    # popped the security prompt on every Today refresh. The list is
+                    # built from scalar, non-guarded properties only. Join/chat URLs
+                    # (which live in the guarded Body) are resolved lazily/on demand.
                     results.append({
                         "id": appt.EntryID,
                         "subject": appt.Subject or "(No subject)",
                         "start": _com_date_to_iso(appt.Start),
                         "end": _com_date_to_iso(appt.End),
                         "location": getattr(appt, "Location", "") or "",
-                        "organizer": _organizer_smtp(appt),
-                        "requiredAttendees": "",  # omitted: no non-guarded source (see OOM note)
+                        "organizer": "",  # guarded (OOM prompt) — see note above
+                        "requiredAttendees": "",  # guarded (OOM prompt)
                         "optionalAttendees": "",
                         "isAllDayEvent": getattr(appt, "AllDayEvent", False),
                         "responseStatus": getattr(appt, "ResponseStatus", 0),  # 0=None, 1=Organizer, 2=Tentative, 3=Accepted, 4=Declined
                         "busyStatus": getattr(appt, "BusyStatus", 2),  # 0=Free, 1=Tentative, 2=Busy, 3=OOF, 4=WorkingElsewhere
-                        "joinUrl": _extract_join_url(body),
-                        "chatUrl": _extract_chat_url(body),
-                        "chatId": _extract_chat_thread(body),
+                        "isTeams": "teams meeting" in (getattr(appt, "Location", "") or "").lower(),
+                        "joinUrl": "",  # resolved on demand (Body is guarded)
+                        "chatUrl": "",
+                        "chatId": "",
                     })
                 except Exception as e:
                     logger.warning(f"[calendar] Error reading appointment: {e}")
