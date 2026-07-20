@@ -4,9 +4,12 @@ On-demand only (no polling) — called from API endpoints.
 """
 
 import asyncio
+import json
 import logging
 import re
+import threading
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from agents.outlook_agent import _com_apartment
 
 logger = logging.getLogger("daily-hub")
@@ -103,6 +106,54 @@ def _extract_chat_url(text: str) -> str:
     return f"https://teams.microsoft.com/_#/conversations/{thread_id}?ctx=chat"
 
 
+# --- Meeting join/chat link cache --------------------------------------------
+# The Teams join URL and meeting-chat thread id live only in the appointment
+# Body, which trips the OOM guard on this managed device (a prompt per read). To
+# give the Today tile working Join/Chat buttons without a prompt on every refresh,
+# we resolve those links from the Body once (on demand, when the user opens a
+# meeting's detail or clicks Join/Chat), then persist them keyed by EntryID. The
+# calendar list is then populated from this cache with NO Body read, so buttons
+# render instantly and silently on every subsequent refresh (and across restarts).
+_LINK_CACHE_FILE = Path(__file__).resolve().parent.parent / "meeting_links.json"
+_link_cache: dict[str, dict] | None = None
+_link_cache_lock = threading.Lock()
+
+
+def _load_link_cache() -> dict:
+    global _link_cache
+    if _link_cache is None:
+        try:
+            _link_cache = json.loads(_LINK_CACHE_FILE.read_text(encoding="utf-8"))
+            if not isinstance(_link_cache, dict):
+                _link_cache = {}
+        except Exception:
+            _link_cache = {}
+    return _link_cache
+
+
+def _link_cache_get(entry_id: str) -> dict:
+    if not entry_id:
+        return {}
+    return _load_link_cache().get(entry_id, {})
+
+
+def _link_cache_put(entry_id: str, join_url: str, chat_url: str, chat_id: str) -> None:
+    """Persist resolved links for a meeting. No-op if nothing was found (so a later
+    resolve can still try) or if the values already match the cache."""
+    if not entry_id or not (join_url or chat_url or chat_id):
+        return
+    with _link_cache_lock:
+        cache = _load_link_cache()
+        entry = {"joinUrl": join_url, "chatUrl": chat_url, "chatId": chat_id}
+        if cache.get(entry_id) == entry:
+            return
+        cache[entry_id] = entry
+        try:
+            _LINK_CACHE_FILE.write_text(json.dumps(cache, indent=2), encoding="utf-8")
+        except Exception as e:
+            logger.warning(f"[calendar] Could not persist meeting link cache: {e}")
+
+
 def _get_outlook():
     """Get Outlook COM object. Outlook must be running.
 
@@ -149,23 +200,28 @@ def _get_calendar_items_sync(start_date: datetime, end_date: datetime) -> list[d
                     # guard (even the SMTP proptag, even self-organized items), which
                     # popped the security prompt on every Today refresh. The list is
                     # built from scalar, non-guarded properties only. Join/chat URLs
-                    # (which live in the guarded Body) are resolved lazily/on demand.
+                    # (which live in the guarded Body) are filled from the on-demand
+                    # link cache — populated the first time a meeting is opened or its
+                    # Join/Chat button is clicked — so buttons render with no prompt.
+                    eid = appt.EntryID
+                    links = _link_cache_get(eid)
+                    location = getattr(appt, "Location", "") or ""
                     results.append({
-                        "id": appt.EntryID,
+                        "id": eid,
                         "subject": appt.Subject or "(No subject)",
                         "start": _com_date_to_iso(appt.Start),
                         "end": _com_date_to_iso(appt.End),
-                        "location": getattr(appt, "Location", "") or "",
+                        "location": location,
                         "organizer": "",  # guarded (OOM prompt) — see note above
                         "requiredAttendees": "",  # guarded (OOM prompt)
                         "optionalAttendees": "",
                         "isAllDayEvent": getattr(appt, "AllDayEvent", False),
                         "responseStatus": getattr(appt, "ResponseStatus", 0),  # 0=None, 1=Organizer, 2=Tentative, 3=Accepted, 4=Declined
                         "busyStatus": getattr(appt, "BusyStatus", 2),  # 0=Free, 1=Tentative, 2=Busy, 3=OOF, 4=WorkingElsewhere
-                        "isTeams": "teams meeting" in (getattr(appt, "Location", "") or "").lower(),
-                        "joinUrl": "",  # resolved on demand (Body is guarded)
-                        "chatUrl": "",
-                        "chatId": "",
+                        "isTeams": ("teams meeting" in location.lower()) or bool(links.get("joinUrl")),
+                        "joinUrl": links.get("joinUrl", ""),  # from on-demand cache (Body is guarded)
+                        "chatUrl": links.get("chatUrl", ""),
+                        "chatId": links.get("chatId", ""),
                     })
                 except Exception as e:
                     logger.warning(f"[calendar] Error reading appointment: {e}")
@@ -190,11 +246,20 @@ async def get_today_calendar() -> list[dict]:
 
 
 def _get_appointment_detail_sync(entry_id: str) -> dict:
-    """Fetch a single appointment's full detail (including body) by EntryID."""
+    """Fetch a single appointment's full detail (including body) by EntryID.
+
+    Reads the guarded Body once (on demand) and caches the extracted Teams
+    join/chat links so the Today list can show working Join/Chat buttons on
+    every subsequent refresh without any OOM prompt.
+    """
     with _com_apartment():
         ns = _get_outlook()
         appt = ns.GetItemFromID(entry_id)
         body = _safe_body(appt)
+        join_url = _extract_join_url(body)
+        chat_url = _extract_chat_url(body)
+        chat_id = _extract_chat_thread(body)
+        _link_cache_put(entry_id, join_url, chat_url, chat_id)
         return {
             "id": appt.EntryID,
             "subject": appt.Subject or "(No subject)",
@@ -205,9 +270,9 @@ def _get_appointment_detail_sync(entry_id: str) -> dict:
             "requiredAttendees": "",  # omitted: no non-guarded source (see OOM note)
             "optionalAttendees": "",
             "body": body,
-            "joinUrl": _extract_join_url(body),
-            "chatUrl": _extract_chat_url(body),
-            "chatId": _extract_chat_thread(body),
+            "joinUrl": join_url,
+            "chatUrl": chat_url,
+            "chatId": chat_id,
         }
 
 

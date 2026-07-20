@@ -3183,10 +3183,14 @@ function renderToday(data) {
             
             const bgColor = isCurrent ? 'rgba(96,165,250,0.2)' : isNext ? 'rgba(250,204,21,0.2)' : 'rgba(255,255,255,0.05)';
             const label = isCurrent ? '▶ Now' : isNext ? '⏰ Soon' : '';
-            const joinBtn = m.joinUrl
+            // Show Join/Chat for any Teams meeting. The URLs live in the guarded
+            // Body and are resolved on first click (then cached), so buttons appear
+            // for Teams meetings even before their links are cached.
+            const isTeamsMtg = m.isTeams || !!m.joinUrl || !!m.chatId;
+            const joinBtn = isTeamsMtg
                 ? `<button onclick="event.stopPropagation();joinMeeting('${m.id}')" class="btn-sm btn-primary" style="padding:2px 8px;font-size:0.7rem;flex-shrink:0" title="Join Teams meeting">▶ Join</button>`
                 : '';
-            const chatBtn = m.chatId
+            const chatBtn = isTeamsMtg
                 ? `<button onclick="event.stopPropagation();openMeetingChat('${m.id}')" class="btn-sm" style="padding:2px 8px;font-size:0.7rem;flex-shrink:0" title="Open Teams meeting chat">💬 Chat</button>`
                 : '';
             
@@ -3414,18 +3418,45 @@ async function addTodayTask() {
 }
 
 // ── Today: clickable meetings (detail + Teams join) ─────────────
-function joinMeeting(meetingId) {
-    const m = (window._todayMeetings || {})[meetingId];
-    if (m && m.joinUrl) {
-        window.open(m.joinUrl, '_blank');
-    } else {
-        showToast('No Teams join link for this meeting');
-    }
+// Join/chat URLs live in the guarded Outlook Body, so they're resolved on demand
+// (once per meeting) via /appointment, then cached server-side and in-memory so
+// subsequent clicks/refreshes are instant with no Outlook security prompt.
+async function _resolveMeetingLinks(meetingId) {
+    const store = window._todayMeetings || {};
+    const m = store[meetingId] || {};
+    if (m.joinUrl || m.chatId || m._linksResolved) return m;
+    try {
+        const resp = await fetch(`/api/outlook/appointment/${encodeURIComponent(meetingId)}`);
+        if (resp.ok) {
+            const d = await resp.json();
+            m.joinUrl = d.joinUrl || m.joinUrl || '';
+            m.chatUrl = d.chatUrl || m.chatUrl || '';
+            m.chatId = d.chatId || m.chatId || '';
+            m._linksResolved = true;
+            store[meetingId] = m;
+            window._todayMeetings = store;
+        }
+    } catch (e) { /* leave unresolved; caller shows a toast */ }
+    return m;
 }
 
-function openMeetingChat(meetingId) {
-    const m = (window._todayMeetings || {})[meetingId];
-    if (m && m.chatId) {
+async function joinMeeting(meetingId) {
+    let m = (window._todayMeetings || {})[meetingId] || {};
+    if (!m.joinUrl) {
+        showToast('Resolving Teams link…');
+        m = await _resolveMeetingLinks(meetingId);
+    }
+    if (m.joinUrl) window.open(m.joinUrl, '_blank');
+    else showToast('No Teams join link for this meeting');
+}
+
+async function openMeetingChat(meetingId) {
+    let m = (window._todayMeetings || {})[meetingId] || {};
+    if (!m.chatId) {
+        showToast('Resolving meeting chat…');
+        m = await _resolveMeetingLinks(meetingId);
+    }
+    if (m.chatId) {
         showChatDetail(m.chatId, m.subject || 'Meeting Chat', `/api/teams/chat-messages/${encodeURIComponent(m.chatId)}`);
     } else {
         showToast('No Teams chat available for this meeting');
@@ -3451,6 +3482,15 @@ async function openMeetingDetail(meetingId) {
             : '';
         const joinUrl = m.joinUrl || cached.joinUrl || '';
         const chatId = m.chatId || cached.chatId || '';
+        // Warm the in-memory cache so the Today list's Join/Chat buttons work
+        // instantly (no re-resolve) after the detail modal has been opened.
+        if (window._todayMeetings && window._todayMeetings[meetingId]) {
+            const t = window._todayMeetings[meetingId];
+            if (joinUrl) t.joinUrl = joinUrl;
+            if (m.chatUrl || cached.chatUrl) t.chatUrl = m.chatUrl || cached.chatUrl;
+            if (chatId) t.chatId = chatId;
+            t._linksResolved = true;
+        }
         const meta = [];
         if (timeStr) meta.push(`🕑 ${escHtml(timeStr)}`);
         if (m.location) meta.push(`📍 ${escHtml(m.location)}`);

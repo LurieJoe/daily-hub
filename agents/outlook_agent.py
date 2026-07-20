@@ -193,24 +193,38 @@ def get_user_identity() -> dict:
         return _current_user_cache
 
     win_name = _windows_display_name()
+    win_upn = _current_user_upn()
 
-    outlook_name = None
+    # Mailbox owner via the default store's DisplayName. This does NOT trip the
+    # Object Model Guard, unlike CurrentUser.Name and Accounts.SmtpAddress, which
+    # prompt (and can block /auth/status entirely) on this managed device when the
+    # guard is enforcing. DisplayName is typically the owner's SMTP or display name.
+    mailbox_id = None
     try:
         with _com_apartment():
             ns = _get_outlook()
-            raw = getattr(ns.CurrentUser, "Name", None)
-            outlook_name = raw.strip() if raw else None
+            raw = getattr(ns.DefaultStore, "DisplayName", None)
+            mailbox_id = raw.strip() if raw else None
     except Exception as e:
-        logger.warning("[outlook] current user via COM unavailable: %s", e)
+        logger.warning("[outlook] mailbox owner via COM unavailable: %s", e)
 
-    if outlook_name:
-        # Compare display names (not UPN vs SMTP — those legitimately differ
-        # for the same person). A name mismatch means a different profile owner.
-        mismatch = bool(
-            win_name and outlook_name.casefold() != win_name.casefold()
-        )
+    if mailbox_id:
+        mb = mailbox_id.casefold()
+        upn = (win_upn or "").casefold()
+        wn = (win_name or "").casefold()
+        # Only flag a mismatch when we can compare confidently — email vs email,
+        # or display-name vs display-name. Ambiguous cases are treated as a match.
+        if "@" in mb and "@" in upn:
+            mismatch = mb != upn
+        elif "@" not in mb and wn:
+            mismatch = mb != wn
+        else:
+            mismatch = False
+        pretty_mailbox = _name_from_smtp(mailbox_id) if "@" in mailbox_id else mailbox_id
+        # On mismatch, surface the *other* mailbox owner so it's visible; otherwise
+        # show the friendlier Windows display name.
         result = {
-            "name": outlook_name,
+            "name": pretty_mailbox if mismatch else (win_name or pretty_mailbox),
             "source": "outlook",
             "mismatch": mismatch,
             "windows_name": win_name,
