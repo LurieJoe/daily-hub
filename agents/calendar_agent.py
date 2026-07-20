@@ -11,6 +11,29 @@ from agents.outlook_agent import _com_apartment
 
 logger = logging.getLogger("daily-hub")
 
+# --- Object Model Guard bypass ------------------------------------------------
+# Several AppointmentItem properties trip Outlook's "A program is trying to
+# access e-mail address information" prompt (verified: they return E_ABORT /
+# show the dialog):
+#   * RequiredAttendees / OptionalAttendees  (attendee address info)
+#   * Organizer  (guarded for meetings organized by *others* — resolving their
+#     name requires an address-book lookup; self-organized items read fine)
+# The equivalent display-name strings live in non-guarded MAPI properties that
+# PropertyAccessor can read without tripping the guard:
+#   PR_SENT_REPRESENTING_NAME (organizer), PR_DISPLAY_TO / PR_DISPLAY_CC.
+_PR_SENT_REPRESENTING_NAME = "http://schemas.microsoft.com/mapi/proptag/0x0042001F"
+_PR_DISPLAY_TO = "http://schemas.microsoft.com/mapi/proptag/0x0E04001F"
+_PR_DISPLAY_CC = "http://schemas.microsoft.com/mapi/proptag/0x0E03001F"
+
+
+def _pa_str(appt, tag: str) -> str:
+    """Read a string MAPI property via PropertyAccessor (no OOM address prompt)."""
+    try:
+        val = appt.PropertyAccessor.GetProperty(tag)
+        return str(val) if val else ""
+    except Exception:
+        return ""
+
 # Matches the Teams "Join the meeting" link embedded in invite bodies.
 # Covers both the classic "/l/meetup-join/" and the newer "/meet/" link formats.
 _TEAMS_JOIN_RE = re.compile(r"https://teams\.microsoft\.com/(?:l/meetup-join/|meet/)[^\s>\"']+")
@@ -104,9 +127,9 @@ def _get_calendar_items_sync(start_date: datetime, end_date: datetime) -> list[d
                         "start": _com_date_to_iso(appt.Start),
                         "end": _com_date_to_iso(appt.End),
                         "location": getattr(appt, "Location", "") or "",
-                        "organizer": getattr(appt, "Organizer", "") or "",
-                        "requiredAttendees": getattr(appt, "RequiredAttendees", "") or "",
-                        "optionalAttendees": getattr(appt, "OptionalAttendees", "") or "",
+                        "organizer": _pa_str(appt, _PR_SENT_REPRESENTING_NAME),
+                        "requiredAttendees": _pa_str(appt, _PR_DISPLAY_TO),
+                        "optionalAttendees": _pa_str(appt, _PR_DISPLAY_CC),
                         "isAllDayEvent": getattr(appt, "AllDayEvent", False),
                         "responseStatus": getattr(appt, "ResponseStatus", 0),  # 0=None, 1=Organizer, 2=Tentative, 3=Accepted, 4=Declined
                         "busyStatus": getattr(appt, "BusyStatus", 2),  # 0=Free, 1=Tentative, 2=Busy, 3=OOF, 4=WorkingElsewhere
@@ -148,9 +171,9 @@ def _get_appointment_detail_sync(entry_id: str) -> dict:
             "start": _com_date_to_iso(appt.Start),
             "end": _com_date_to_iso(appt.End),
             "location": getattr(appt, "Location", "") or "",
-            "organizer": getattr(appt, "Organizer", "") or "",
-            "requiredAttendees": getattr(appt, "RequiredAttendees", "") or "",
-            "optionalAttendees": getattr(appt, "OptionalAttendees", "") or "",
+            "organizer": _pa_str(appt, _PR_SENT_REPRESENTING_NAME),
+            "requiredAttendees": _pa_str(appt, _PR_DISPLAY_TO),
+            "optionalAttendees": _pa_str(appt, _PR_DISPLAY_CC),
             "body": body,
             "joinUrl": _extract_join_url(body),
             "chatUrl": _extract_chat_url(body),
