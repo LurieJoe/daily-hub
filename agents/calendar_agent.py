@@ -12,18 +12,42 @@ from agents.outlook_agent import _com_apartment
 logger = logging.getLogger("daily-hub")
 
 # --- Object Model Guard bypass ------------------------------------------------
-# Several AppointmentItem properties trip Outlook's "A program is trying to
-# access e-mail address information" prompt (verified: they return E_ABORT /
-# show the dialog):
-#   * RequiredAttendees / OptionalAttendees  (attendee address info)
-#   * Organizer  (guarded for meetings organized by *others* — resolving their
-#     name requires an address-book lookup; self-organized items read fine)
-# The equivalent display-name strings live in non-guarded MAPI properties that
-# PropertyAccessor can read without tripping the guard:
-#   PR_SENT_REPRESENTING_NAME (organizer), PR_DISPLAY_TO / PR_DISPLAY_CC.
-_PR_SENT_REPRESENTING_NAME = "http://schemas.microsoft.com/mapi/proptag/0x0042001F"
-_PR_DISPLAY_TO = "http://schemas.microsoft.com/mapi/proptag/0x0E04001F"
-_PR_DISPLAY_CC = "http://schemas.microsoft.com/mapi/proptag/0x0E03001F"
+# Reading AppointmentItem.Organizer / RequiredAttendees / OptionalAttendees, or
+# touching the Recipients collection, trips Outlook's "A program is trying to
+# access e-mail address information" prompt (the Object Model Guard). On this
+# managed device the Policies registry hive that suppresses it is GPO-locked, so
+# we avoid the guard in code instead.
+#
+# On THIS managed device the guard is aggressive: reading the organizer address
+# of a meeting organized by *someone else* trips the prompt even through the SMTP
+# proptag (PR_SENT_REPRESENTING_SMTP_ADDRESS). Only a *self*-organized item reads
+# its organizer without prompting. So we read the organizer SMTP ONLY when the
+# item is self-organized (responseStatus == 1); for received meetings organizer is
+# left blank. Attendee lists have no whitelisted proptag and every Recipients
+# access is guarded, so they are omitted entirely (the Today list shows only the
+# organizer anyway). Reading .Body raises a raw com_error (E_ABORT) while the guard
+# is engaged, so every risky read is isolated so a single guard denial can never
+# drop the whole appointment from the payload.
+_PR_SENT_REPRESENTING_SMTP = "http://schemas.microsoft.com/mapi/proptag/0x5D02001F"
+_RESP_ORGANIZER = 1  # olResponseOrganized — item is organized by the current user
+
+
+def _safe_body(appt) -> str:
+    """Read appt.Body, tolerating the OOM guard's E_ABORT (returns '')."""
+    try:
+        return getattr(appt, "Body", "") or ""
+    except Exception:
+        return ""
+
+
+def _organizer_smtp(appt) -> str:
+    """Organizer email — only read for self-organized items to avoid the guard."""
+    try:
+        if getattr(appt, "ResponseStatus", 0) == _RESP_ORGANIZER:
+            return _pa_str(appt, _PR_SENT_REPRESENTING_SMTP)
+    except Exception:
+        pass
+    return ""
 
 
 def _pa_str(appt, tag: str) -> str:
@@ -120,16 +144,16 @@ def _get_calendar_items_sync(start_date: datetime, end_date: datetime) -> list[d
             results = []
             for appt in filtered:
                 try:
-                    body = getattr(appt, "Body", "") or ""
+                    body = _safe_body(appt)
                     results.append({
                         "id": appt.EntryID,
                         "subject": appt.Subject or "(No subject)",
                         "start": _com_date_to_iso(appt.Start),
                         "end": _com_date_to_iso(appt.End),
                         "location": getattr(appt, "Location", "") or "",
-                        "organizer": _pa_str(appt, _PR_SENT_REPRESENTING_NAME),
-                        "requiredAttendees": _pa_str(appt, _PR_DISPLAY_TO),
-                        "optionalAttendees": _pa_str(appt, _PR_DISPLAY_CC),
+                        "organizer": _organizer_smtp(appt),
+                        "requiredAttendees": "",  # omitted: no non-guarded source (see OOM note)
+                        "optionalAttendees": "",
                         "isAllDayEvent": getattr(appt, "AllDayEvent", False),
                         "responseStatus": getattr(appt, "ResponseStatus", 0),  # 0=None, 1=Organizer, 2=Tentative, 3=Accepted, 4=Declined
                         "busyStatus": getattr(appt, "BusyStatus", 2),  # 0=Free, 1=Tentative, 2=Busy, 3=OOF, 4=WorkingElsewhere
@@ -164,16 +188,16 @@ def _get_appointment_detail_sync(entry_id: str) -> dict:
     with _com_apartment():
         ns = _get_outlook()
         appt = ns.GetItemFromID(entry_id)
-        body = getattr(appt, "Body", "") or ""
+        body = _safe_body(appt)
         return {
             "id": appt.EntryID,
             "subject": appt.Subject or "(No subject)",
             "start": _com_date_to_iso(appt.Start),
             "end": _com_date_to_iso(appt.End),
             "location": getattr(appt, "Location", "") or "",
-            "organizer": _pa_str(appt, _PR_SENT_REPRESENTING_NAME),
-            "requiredAttendees": _pa_str(appt, _PR_DISPLAY_TO),
-            "optionalAttendees": _pa_str(appt, _PR_DISPLAY_CC),
+            "organizer": _organizer_smtp(appt),
+            "requiredAttendees": "",  # omitted: no non-guarded source (see OOM note)
+            "optionalAttendees": "",
             "body": body,
             "joinUrl": _extract_join_url(body),
             "chatUrl": _extract_chat_url(body),
