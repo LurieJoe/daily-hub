@@ -98,25 +98,59 @@ async def root():
     return FileResponse("static/index.html")
 
 
-def _kill_stale_port():
-    """Kill any existing process holding our port so startup never fails."""
-    import subprocess, re
+def _port_listener_pids() -> set[int]:
+    """PIDs currently holding a LISTENING socket on our port (empty on error)."""
+    import subprocess
     port = settings.PORT
+    pids: set[int] = set()
     try:
         result = subprocess.run(
             ["netstat", "-ano", "-p", "TCP"],
             capture_output=True, text=True, timeout=5,
         )
         for line in result.stdout.splitlines():
-            if f":{port}" in line and "LISTENING" in line:
-                parts = line.split()
-                pid = int(parts[-1])
+            if "LISTENING" not in line:
+                continue
+            parts = line.split()
+            # Local address is column 1 (e.g. 127.0.0.1:5050); match the port
+            # exactly so 5050 doesn't also catch 50500, and so we ignore remote
+            # addresses on ESTABLISHED/TIME_WAIT lines.
+            if len(parts) >= 2 and parts[1].rsplit(":", 1)[-1] == str(port):
+                try:
+                    pid = int(parts[-1])
+                except ValueError:
+                    continue
                 if pid > 0:
-                    logger.info(f"Killing stale process on port {port} (PID {pid})")
-                    subprocess.run(["taskkill", "/F", "/PID", str(pid)],
-                                   capture_output=True, timeout=5)
+                    pids.add(pid)
     except Exception as e:
         logger.warning(f"Could not check for stale port: {e}")
+    return pids
+
+
+def _kill_stale_port():
+    """Free our port so startup never fails with WinError 10048.
+
+    Kills any process still LISTENING on the port, then polls until the socket
+    is actually released before returning. Killing is asynchronous, so a plain
+    kill-and-return races uvicorn's bind (a stale instance from a previous run —
+    common after a crash/relaunch — would otherwise make the app "not launch").
+    """
+    import subprocess, time
+    port = settings.PORT
+    for _ in range(12):  # ~6s worst case
+        pids = _port_listener_pids()
+        if not pids:
+            return
+        for pid in pids:
+            logger.info(f"Killing stale process on port {port} (PID {pid})")
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)],
+                           capture_output=True, timeout=5)
+        time.sleep(0.5)
+    if _port_listener_pids():
+        logger.warning(
+            f"Port {port} still has a listener after kill attempts — "
+            f"bind may fail. Close the other instance manually."
+        )
 
 
 if __name__ == "__main__":
