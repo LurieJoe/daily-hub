@@ -446,6 +446,33 @@ async def warm_chats():
         logger.warning(f"[teams] Chats warmup failed (will retry on demand): {e}")
 
 
+# ── Graph 429 throttle cooldown (account-wide) ───────────────────────────────
+# Graph throttling is per-account, not per-chat: once ListChatMessages returns a
+# 429, every direct call keeps 429-ing for the Retry-After window. Track a single
+# global cooldown so we skip the (doomed) direct call and go straight to the
+# search fallback — this halves Graph load during throttling and lets the limit
+# clear instead of feeding it (previously every chat open did direct(429)+search).
+_direct_cooldown_until: float = 0.0
+_THROTTLE_DEFAULT_BACKOFF = 60.0  # seconds, when Retry-After can't be parsed
+
+
+def _throttle_backoff(exc: Exception) -> float | None:
+    """If exc is a Graph 429/throttle error, return backoff seconds; else None."""
+    msg = (getattr(exc, "detail", None) or str(exc) or "").lower()
+    if "429" not in msg and "throttl" not in msg and "too many requests" not in msg:
+        return None
+    m = re.search(r"after\s+(\d+)\s*(second|minute)", msg)
+    if m:
+        n = int(m.group(1))
+        return float(n * 60 if m.group(2) == "minute" else n)
+    return _THROTTLE_DEFAULT_BACKOFF
+
+
+def _in_direct_cooldown() -> float:
+    """Seconds remaining in the direct-call 429 cooldown (0 if not throttled)."""
+    return max(0.0, _direct_cooldown_until - time.time())
+
+
 @router.get("/chats/{chat_id}/messages")
 async def messages(chat_id: str):
     """Get messages from a specific chat (cached for 60s).
@@ -466,21 +493,35 @@ async def messages(chat_id: str):
         # it silently drops messages in busy group chats. Prefer the direct call.
         formatted_msgs = []
         error = None
-        try:
-            direct = await _mcp_call("ListChatMessages", {"chatId": chat_id}, timeout=60.0)
-            raw_direct = direct.get("messages", []) if isinstance(direct, dict) else []
-            for m in raw_direct:
-                fm = _format_message(m)
-                # Skip Teams system events (call started/ended, members added) —
-                # they have no body text and no attachments.
-                if not fm["body"] and not fm["attachments"]:
-                    continue
-                formatted_msgs.append(fm)
-            # Newest first (matches the existing tile ordering).
-            formatted_msgs.sort(key=lambda x: x.get("created", ""), reverse=True)
-        except Exception as e:
-            logger.warning(f"[teams] Direct ListChatMessages failed for "
-                           f"{chat_id[:40]}… — falling back to search: {e}")
+        global _direct_cooldown_until
+        cooldown = _in_direct_cooldown()
+        if cooldown > 0:
+            # Account is throttled — the direct call would just 429 again. Skip
+            # straight to search so we don't waste a Graph call feeding the limit.
+            logger.info(f"[teams] Skipping direct ListChatMessages for "
+                        f"{chat_id[:40]}… — 429 cooldown {cooldown:.0f}s left; using search")
+        else:
+            try:
+                direct = await _mcp_call("ListChatMessages", {"chatId": chat_id}, timeout=60.0)
+                raw_direct = direct.get("messages", []) if isinstance(direct, dict) else []
+                for m in raw_direct:
+                    fm = _format_message(m)
+                    # Skip Teams system events (call started/ended, members added) —
+                    # they have no body text and no attachments.
+                    if not fm["body"] and not fm["attachments"]:
+                        continue
+                    formatted_msgs.append(fm)
+                # Newest first (matches the existing tile ordering).
+                formatted_msgs.sort(key=lambda x: x.get("created", ""), reverse=True)
+            except Exception as e:
+                backoff = _throttle_backoff(e)
+                if backoff:
+                    _direct_cooldown_until = time.time() + backoff
+                    logger.warning(f"[teams] Direct ListChatMessages throttled (429) for "
+                                   f"{chat_id[:40]}… — pausing direct calls {backoff:.0f}s, using search")
+                else:
+                    logger.warning(f"[teams] Direct ListChatMessages failed for "
+                                   f"{chat_id[:40]}… — falling back to search: {e}")
 
         # ── Fallback: KQL keyword search (only if direct yielded nothing) ──
         if not formatted_msgs:
@@ -530,10 +571,18 @@ async def chat_messages_direct(chat_id: str):
     meeting chats and is used by the Today tile's per-meeting "Chat" button.
     Teams system event messages (call started/ended, members added) are filtered out.
     """
+    global _direct_cooldown_until
     try:
         cached = _direct_messages_cache.get(chat_id)
         if cached and (time.time() - cached["time"]) < _DIRECT_MESSAGES_TTL:
             return cached["data"]
+        cooldown = _in_direct_cooldown()
+        if cooldown > 0:
+            # Account is throttled — don't spend a 60s call that will 429. Return a
+            # clear, retryable message so the UI can show "rate-limited" not "empty".
+            return {"messages": [], "error": (
+                f"Microsoft Teams is rate-limiting requests — retry in "
+                f"{cooldown:.0f}s.")}
         data = await _mcp_call("ListChatMessages", {"chatId": chat_id}, timeout=60.0)
         raw_msgs = data.get("messages", []) if isinstance(data, dict) else []
         formatted = []
@@ -547,9 +596,18 @@ async def chat_messages_direct(chat_id: str):
         result = {"messages": formatted}
         _direct_messages_cache[chat_id] = {"data": result, "time": time.time()}
         return result
-    except HTTPException:
-        raise
     except Exception as e:
+        # A 429 surfaces as HTTPException(502) with a throttle message — catch it
+        # here (before re-raising other HTTPExceptions) so the cooldown is set.
+        backoff = _throttle_backoff(e)
+        if backoff:
+            _direct_cooldown_until = time.time() + backoff
+            logger.warning(f"[teams] Direct ListChatMessages throttled (429) for "
+                           f"{chat_id[:40]}… — pausing direct calls {backoff:.0f}s")
+            return {"messages": [], "error": (
+                f"Microsoft Teams is rate-limiting requests — retry in {backoff:.0f}s.")}
+        if isinstance(e, HTTPException):
+            raise
         logger.exception("[teams] Error fetching chat messages directly")
         return {"messages": [], "error": str(e)}
 
