@@ -3969,7 +3969,7 @@ function _wireShortcutDrag(container) {
 // ── People tab: contacts with Teams call / chat + Outlook email ──────────────
 // Contacts live server-side (people.json) and each carries an SMTP address that
 // the actions below turn into deep links. Teams call/chat use the documented
-// deep-link format; email uses mailto: (opens the default handler, i.e. Outlook).
+// deep-link format; email opens the in-app Outlook compose modal (/api/outlook/send).
 async function loadPeople() {
     const el = document.getElementById('people-list');
     if (!el) return;
@@ -4091,7 +4091,16 @@ function phoneContact(phone) {
 }
 function emailContact(email) {
     if (!email) return;
-    window.location.href = `mailto:${email}`;
+    // Open the in-app Outlook compose modal (sends via /api/outlook/send)
+    // pre-filled with the recipient, instead of launching the mailto: handler.
+    const form = document.getElementById('compose-form');
+    if (form) form.reset();
+    const toEl = document.getElementById('email-to');
+    if (toEl) toEl.value = email;
+    const modal = document.getElementById('compose-modal');
+    if (modal) modal.classList.remove('hidden');
+    const subjEl = document.getElementById('email-subject');
+    if (subjEl) subjEl.focus();
 }
 
 let _editingContactId = null;
