@@ -237,7 +237,10 @@
                 <h3 id="contact-modal-title" class="text-lg font-semibold">👥 Add Contact</h3>
                 <button onclick="closeModal('add-contact-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
             </div>
-            <label class="block text-xs mb-1" style="color:var(--text-muted)">Enter name or alias</label>
+            <label class="block text-xs mb-1" style="color:var(--text-muted)">Display name</label>
+            <input type="text" id="contact-display-name" placeholder="e.g. Heather Poulsen" class="modal-input" style="margin-bottom:10px" autocomplete="off"
+                onkeydown="if(event.key==='Enter')saveContact()">
+            <label class="block text-xs mb-1" style="color:var(--text-muted)">Look up by name or alias <span style="opacity:0.7">(optional — fills the email)</span></label>
             <div style="display:flex;gap:6px;margin-bottom:6px">
                 <input type="text" id="contact-name" placeholder="e.g. Dan Andersen or danderse" class="modal-input" style="flex:1" autocomplete="off"
                     oninput="scheduleContactSearch()"
@@ -565,6 +568,6 @@
     <div id="toast" class="toast hidden"></div>
 
     <script src="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-all.js"></script>
-    <script src="/static/app.js?v=20260721e"></script>
+    <script src="/static/app.js?v=20260721f"></script>
 </body>
 </html>

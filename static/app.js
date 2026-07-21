@@ -4109,12 +4109,14 @@ function openAddContact() {
     _editingContactId = null;
     const title = document.getElementById('contact-modal-title');
     if (title) title.textContent = '👥 Add Contact';
+    const dn = document.getElementById('contact-display-name');
     const n = document.getElementById('contact-name');
     const e = document.getElementById('contact-email');
     const p = document.getElementById('contact-phone');
     const im = document.getElementById('contact-im');
     const s = document.getElementById('contact-status');
     const h = document.getElementById('contact-email-hint');
+    if (dn) dn.value = '';
     if (n) n.value = '';
     if (e) e.value = '';
     if (p) p.value = '';
@@ -4134,12 +4136,14 @@ function openEditContact(id) {
     _editingContactId = id;
     const title = document.getElementById('contact-modal-title');
     if (title) title.textContent = '✎ Edit Contact';
+    const dn = document.getElementById('contact-display-name');
     const n = document.getElementById('contact-name');
     const e = document.getElementById('contact-email');
     const p = document.getElementById('contact-phone');
     const im = document.getElementById('contact-im');
     const s = document.getElementById('contact-status');
-    if (n) n.value = c.name || '';
+    if (dn) dn.value = c.name || '';
+    if (n) n.value = '';
     if (e) e.value = c.email || '';
     if (p) p.value = c.phone || '';
     if (im) im.value = c.im || '';
@@ -4147,7 +4151,7 @@ function openEditContact(id) {
     hideContactResults();
     const modal = document.getElementById('add-contact-modal');
     if (modal) modal.classList.remove('hidden');
-    if (e) setTimeout(() => e.focus(), 50);
+    if (dn) setTimeout(() => { dn.focus(); dn.select(); }, 50);
 }
 
 // Debounced live directory search as the user types a name/alias.
@@ -4211,17 +4215,19 @@ function renderContactResults(people) {
 }
 
 function pickContactResult(name, email) {
-    const n = document.getElementById('contact-name');
+    const dn = document.getElementById('contact-display-name');
     const e = document.getElementById('contact-email');
-    if (n) n.value = name || '';
     if (e) e.value = email || '';
+    // Only fill the display name if the user hasn't already set one, so a
+    // manually-typed name (e.g. "Heather Poulsen") is never clobbered.
+    if (dn && !dn.value.trim()) dn.value = name || '';
     hideContactResults();
     const status = document.getElementById('contact-status');
     if (status) { status.style.color = '#34d399'; status.textContent = `Selected: ${email}`; }
 }
 
 async function saveContact() {
-    const name = (document.getElementById('contact-name')?.value || '').trim();
+    const name = (document.getElementById('contact-display-name')?.value || '').trim();
     const email = (document.getElementById('contact-email')?.value || '').trim();
     const phone = (document.getElementById('contact-phone')?.value || '').trim();
     const im = (document.getElementById('contact-im')?.value || '').trim();
