@@ -3995,6 +3995,7 @@ async function loadPeople() {
         const data = await resp.json();
         window._people = data.contacts || [];
         renderPeople(window._people);
+        loadGroups();
     } catch (e) {
         el.innerHTML = '<p class="tile-placeholder">Could not load contacts</p>';
     }
@@ -4277,6 +4278,9 @@ async function deleteContact(id) {
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         window._people = (window._people || []).filter(c => c.id !== id);
         renderPeople(window._people);
+        // Backend purges the contact from any groups; re-render so member
+        // counts/lists drop it (renderGroups filters unknown ids too).
+        renderGroups(window._groups);
         showToast('Contact removed');
     } catch (e) {
         showToast('Could not remove contact');
@@ -4343,6 +4347,251 @@ function _reorderContact(dragId, targetId, placeBefore) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: list.map(c => c.id) }),
     }).catch(() => showToast('Could not save new order'));
+}
+
+// ── People groups: manual collections for group chat / call / email ─────────
+// Groups live server-side (groups.json) as {id, name, memberIds:[contactId]}.
+// Members reference contacts by id, so a group's chat/call/email actions resolve
+// each member's live email/IM from window._people. Group chat & call use Teams
+// multi-user deep links (SendMessageToUser is single-recipient only); group
+// email reuses the in-app Outlook compose modal with a comma-separated To.
+const _expandedGroups = {};
+
+function _contactById(id) { return (window._people || []).find(c => c.id === id); }
+
+function _groupMembers(groupId) {
+    const g = (window._groups || []).find(x => x.id === groupId);
+    if (!g) return [];
+    return (g.memberIds || []).map(_contactById).filter(Boolean);
+}
+
+async function loadGroups() {
+    try {
+        const resp = await fetch('/api/people/groups');
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        window._groups = data.groups || [];
+    } catch (e) {
+        window._groups = window._groups || [];
+    }
+    renderGroups(window._groups);
+}
+
+function renderGroups(groups) {
+    const el = document.getElementById('people-groups');
+    if (!el) return;
+    if (!groups || !groups.length) { el.innerHTML = ''; return; }
+    const actBtn = 'background:none;border:none;cursor:pointer;font-size:0.95rem;flex-shrink:0;padding:2px 4px';
+    el.innerHTML = groups.map(g => {
+        const members = (g.memberIds || []).map(_contactById).filter(Boolean);
+        const count = members.length;
+        const expanded = !!_expandedGroups[g.id];
+        const gid = escAttr(g.id);
+        const gidJs = escJs(g.id);
+        const memberRows = expanded ? members.map(m => `
+            <div style="display:flex;align-items:center;gap:6px;padding:2px 6px 2px 34px;font-size:0.75rem;color:var(--text-muted)">
+                <span class="truncate" style="flex:1;min-width:0">${_escHtml(m.name || m.email)}</span>
+                <button onclick="removeGroupMember('${gidJs}','${escJs(m.id)}');event.stopPropagation()" title="Remove from group"
+                    style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:0.7rem;padding:0 2px">✕</button>
+            </div>`).join('') : '';
+        return `
+        <div class="people-group" data-group-id="${gid}">
+            <div class="mail-item group-row" data-group-id="${gid}" style="display:flex;align-items:center;gap:8px;background:rgba(129,140,248,0.07)">
+                <button onclick="toggleGroup('${gidJs}')" title="${expanded ? 'Collapse' : 'Expand'}"
+                    style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:0.75rem;flex-shrink:0;width:14px;padding:0">${expanded ? '▾' : '▸'}</button>
+                <button onclick="openGroupEdit('${gidJs}')" title="Rename / edit members"
+                    style="flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;border:none;color:var(--text-primary);cursor:pointer;text-align:left;padding:0">
+                    <span style="width:26px;height:26px;border-radius:50%;background:rgba(129,140,248,0.18);color:#818cf8;display:inline-flex;align-items:center;justify-content:center;font-size:0.8rem;flex-shrink:0">👪</span>
+                    <span class="truncate" style="flex:1;min-width:0;font-size:0.85rem;font-weight:500">${_escHtml(g.name)} <span style="color:var(--text-muted);font-size:0.7rem;font-weight:400">(${count})</span></span>
+                </button>
+                <button onclick="groupCall('${gidJs}');event.stopPropagation()" title="Call group on Teams" class="sc-action" style="${actBtn}">📞</button>
+                <button onclick="groupChat('${gidJs}');event.stopPropagation()" title="Group chat on Teams" class="sc-action" style="${actBtn}">💬</button>
+                <button onclick="groupEmail('${gidJs}');event.stopPropagation()" title="Email group in Outlook" class="sc-action" style="${actBtn}">✉️</button>
+                <button onclick="deleteGroup('${gidJs}');event.stopPropagation()" title="Delete group" class="sc-action"
+                    style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:0.8rem;flex-shrink:0;padding:2px 4px"
+                    onmouseover="this.style.color='#f87171'" onmouseout="this.style.color='var(--text-muted)'">✕</button>
+            </div>
+            ${memberRows}
+        </div>`;
+    }).join('');
+    _wireGroupDrop(el);
+}
+
+function toggleGroup(id) {
+    _expandedGroups[id] = !_expandedGroups[id];
+    renderGroups(window._groups);
+}
+
+function _updateGroupLocal(group) {
+    const list = window._groups || (window._groups = []);
+    const i = list.findIndex(x => x.id === group.id);
+    if (i >= 0) list[i] = group; else list.push(group);
+    renderGroups(list);
+}
+
+async function newGroup() {
+    const name = prompt('Group name:');
+    if (name === null) return;
+    const nm = name.trim();
+    if (!nm) return;
+    try {
+        const resp = await fetch('/api/people/groups', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: nm }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        (window._groups || (window._groups = [])).push(data.group);
+        _expandedGroups[data.group.id] = true;
+        renderGroups(window._groups);
+        showToast('Group created — drag contacts in, or click it to add members');
+    } catch (e) {
+        showToast('Could not create group');
+    }
+}
+
+async function deleteGroup(id) {
+    const g = (window._groups || []).find(x => x.id === id);
+    if (!g) return;
+    if (!confirm(`Delete group "${g.name}"? (Contacts are not removed.)`)) return;
+    try {
+        const resp = await fetch(`/api/people/groups/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        window._groups = (window._groups || []).filter(x => x.id !== id);
+        renderGroups(window._groups);
+        showToast('Group removed');
+    } catch (e) {
+        showToast('Could not remove group');
+    }
+}
+
+async function addGroupMember(groupId, contactId) {
+    try {
+        const resp = await fetch(`/api/people/groups/${encodeURIComponent(groupId)}/members`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contact_id: contactId }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        _expandedGroups[groupId] = true;
+        _updateGroupLocal(data.group);
+        const c = _contactById(contactId);
+        showToast(`Added ${c ? (c.name || c.email) : 'contact'} to group`);
+    } catch (e) {
+        showToast('Could not add to group');
+    }
+}
+
+async function removeGroupMember(groupId, contactId) {
+    try {
+        const resp = await fetch(`/api/people/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(contactId)}`, { method: 'DELETE' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        _updateGroupLocal(data.group);
+    } catch (e) {
+        showToast('Could not update group');
+    }
+}
+
+function groupCall(id) {
+    const members = _groupMembers(id);
+    if (!members.length) { showToast('Add members to the group first'); return; }
+    const users = members.map(m => m.im || m.email).filter(Boolean).map(encodeURIComponent).join(',');
+    window.open(`https://teams.microsoft.com/l/call/0/0?users=${users}`, '_blank');
+}
+
+function groupChat(id) {
+    const g = (window._groups || []).find(x => x.id === id);
+    const members = _groupMembers(id);
+    if (!members.length) { showToast('Add members to the group first'); return; }
+    const users = members.map(m => m.im || m.email).filter(Boolean).map(encodeURIComponent).join(',');
+    const topic = encodeURIComponent(g ? g.name : 'Group');
+    window.open(`https://teams.microsoft.com/l/chat/0/0?users=${users}&topicName=${topic}`, '_blank');
+}
+
+function groupEmail(id) {
+    const members = _groupMembers(id);
+    if (!members.length) { showToast('Add members to the group first'); return; }
+    const emails = members.map(m => m.email).filter(Boolean).join(', ');
+    // Reuse the in-app Outlook compose modal (sends via /api/outlook/send).
+    const form = document.getElementById('compose-form');
+    if (form) form.reset();
+    const toEl = document.getElementById('email-to');
+    if (toEl) toEl.value = emails;
+    const modal = document.getElementById('compose-modal');
+    if (modal) modal.classList.remove('hidden');
+    const subjEl = document.getElementById('email-subject');
+    if (subjEl) subjEl.focus();
+}
+
+let _editingGroupId = null;
+function openGroupEdit(id) {
+    const g = (window._groups || []).find(x => x.id === id);
+    if (!g) return;
+    _editingGroupId = id;
+    const titleEl = document.getElementById('group-edit-title');
+    if (titleEl) titleEl.textContent = g.name || 'Edit Group';
+    const nameEl = document.getElementById('group-name-input');
+    if (nameEl) nameEl.value = g.name || '';
+    const memberSet = new Set(g.memberIds || []);
+    const listEl = document.getElementById('group-members-list');
+    const contacts = window._people || [];
+    if (listEl) {
+        listEl.innerHTML = contacts.length
+            ? contacts.map(c => `
+                <label style="display:flex;align-items:center;gap:8px;padding:4px 6px;cursor:pointer;font-size:0.85rem">
+                    <input type="checkbox" data-cid="${escAttr(c.id)}" ${memberSet.has(c.id) ? 'checked' : ''}>
+                    <span class="truncate">${_escHtml(c.name || c.email)}</span>
+                </label>`).join('')
+            : '<p class="tile-placeholder" style="padding:8px">No contacts yet — add contacts first.</p>';
+    }
+    const modal = document.getElementById('group-edit-modal');
+    if (modal) modal.classList.remove('hidden');
+    if (nameEl) setTimeout(() => { nameEl.focus(); nameEl.select(); }, 50);
+}
+
+async function saveGroup() {
+    if (!_editingGroupId) return;
+    const name = (document.getElementById('group-name-input')?.value || '').trim();
+    const checks = document.querySelectorAll('#group-members-list input[type=checkbox]');
+    const member_ids = Array.from(checks).filter(c => c.checked).map(c => c.dataset.cid);
+    try {
+        const resp = await fetch(`/api/people/groups/${encodeURIComponent(_editingGroupId)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, member_ids }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        _updateGroupLocal(data.group);
+        closeModal('group-edit-modal');
+        _editingGroupId = null;
+        showToast('Group saved');
+    } catch (e) {
+        showToast('Could not save group');
+    }
+}
+
+// Make group rows accept dropped contacts (drag a contact onto a group to add).
+function _wireGroupDrop(container) {
+    container.querySelectorAll('.group-row').forEach(row => {
+        row.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            row.style.outline = '2px dashed #818cf8';
+            row.style.outlineOffset = '-2px';
+        });
+        row.addEventListener('dragleave', () => { row.style.outline = ''; });
+        row.addEventListener('drop', (e) => {
+            e.preventDefault();
+            row.style.outline = '';
+            const cid = e.dataTransfer && e.dataTransfer.getData('text/plain');
+            const gid = row.dataset.groupId;
+            if (cid && gid) addGroupMember(gid, cid);
+        });
+    });
 }
 
 async function refreshFiles() {

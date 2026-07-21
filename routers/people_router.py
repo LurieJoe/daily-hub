@@ -34,6 +34,15 @@ class ReorderRequest(BaseModel):
     ids: list[str]
 
 
+class GroupRequest(BaseModel):
+    name: str = ""
+    member_ids: list[str] | None = None
+
+
+class GroupMemberRequest(BaseModel):
+    contact_id: str
+
+
 @router.get("")
 async def get_people():
     return {"contacts": people_agent.list_contacts()}
@@ -128,3 +137,57 @@ async def search_people(q: str = ""):
 async def search_status():
     """Local search needs no sign-in; always reports ready."""
     return {"signed_in": True}
+
+
+# ── Groups: manual collections for group chat / call / email ──────────────
+
+@router.get("/groups")
+async def get_groups():
+    return {"groups": people_agent.list_groups()}
+
+
+@router.post("/groups")
+async def create_group(req: GroupRequest):
+    group = await asyncio.to_thread(people_agent.add_group, req.name, req.member_ids)
+    return {"status": "ok", "group": group}
+
+
+@router.put("/groups/{group_id}")
+async def edit_group(group_id: str, req: GroupRequest):
+    try:
+        group = await asyncio.to_thread(
+            people_agent.update_group, group_id, req.name, req.member_ids
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Group not found")
+    return {"status": "ok", "group": group}
+
+
+@router.delete("/groups/{group_id}")
+async def remove_group(group_id: str):
+    ok = await asyncio.to_thread(people_agent.delete_group, group_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Group not found")
+    return {"status": "ok"}
+
+
+@router.post("/groups/{group_id}/members")
+async def add_group_member(group_id: str, req: GroupMemberRequest):
+    try:
+        group = await asyncio.to_thread(
+            people_agent.add_group_member, group_id, req.contact_id
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Group not found")
+    return {"status": "ok", "group": group}
+
+
+@router.delete("/groups/{group_id}/members/{contact_id}")
+async def remove_group_member(group_id: str, contact_id: str):
+    try:
+        group = await asyncio.to_thread(
+            people_agent.remove_group_member, group_id, contact_id
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Group not found")
+    return {"status": "ok", "group": group}

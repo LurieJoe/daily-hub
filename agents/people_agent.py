@@ -29,6 +29,7 @@ logger = logging.getLogger("daily-hub")
 
 _ROOT = Path(__file__).parent.parent
 _PEOPLE_FILE = _ROOT / "people.json"
+_GROUPS_FILE = _ROOT / "groups.json"
 
 
 def _load() -> list[dict]:
@@ -98,6 +99,16 @@ def delete_contact(contact_id: str) -> bool:
     if len(remaining) == len(contacts):
         return False
     _save(remaining)
+    # Purge this contact from any groups it belonged to so members stay valid.
+    groups = _load_groups()
+    changed = False
+    for g in groups:
+        members = g.get("memberIds", [])
+        if contact_id in members:
+            g["memberIds"] = [m for m in members if m != contact_id]
+            changed = True
+    if changed:
+        _save_groups(groups)
     return True
 
 
@@ -141,6 +152,90 @@ def reorder(ordered_ids: list[str]) -> list[dict]:
     reordered += [c for c in contacts if c.get("id") not in seen]
     _save(reordered)
     return reordered
+
+
+# ── Groups: manual, ad-hoc collections of contacts for group chat/call/email ──
+# Stored separately in groups.json (gitignored) as a list of
+# {id, name, memberIds:[contactId,...]}. Members reference contact ids so a
+# contact's details (email/im/name) always resolve from people.json.
+
+def _load_groups() -> list[dict]:
+    if not _GROUPS_FILE.exists():
+        return []
+    try:
+        data = json.loads(_GROUPS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception as e:
+        logger.warning("[people] failed to read %s: %s", _GROUPS_FILE, e)
+        return []
+
+
+def _save_groups(groups: list[dict]) -> None:
+    _GROUPS_FILE.write_text(json.dumps(groups, indent=2), encoding="utf-8")
+
+
+def list_groups() -> list[dict]:
+    return _load_groups()
+
+
+def add_group(name: str, member_ids: list[str] | None = None) -> dict:
+    name = (name or "").strip() or "New Group"
+    groups = _load_groups()
+    group = {
+        "id": "pg-" + str(int(time.time() * 1000)),
+        "name": name,
+        "memberIds": list(dict.fromkeys(member_ids or [])),
+    }
+    groups.append(group)
+    _save_groups(groups)
+    return group
+
+
+def update_group(group_id: str, name: str | None = None,
+                 member_ids: list[str] | None = None) -> dict:
+    groups = _load_groups()
+    target = next((g for g in groups if g.get("id") == group_id), None)
+    if target is None:
+        raise KeyError("Group not found")
+    if name is not None and name.strip():
+        target["name"] = name.strip()
+    if member_ids is not None:
+        target["memberIds"] = list(dict.fromkeys(member_ids))
+    _save_groups(groups)
+    return target
+
+
+def delete_group(group_id: str) -> bool:
+    groups = _load_groups()
+    remaining = [g for g in groups if g.get("id") != group_id]
+    if len(remaining) == len(groups):
+        return False
+    _save_groups(remaining)
+    return True
+
+
+def add_group_member(group_id: str, contact_id: str) -> dict:
+    groups = _load_groups()
+    target = next((g for g in groups if g.get("id") == group_id), None)
+    if target is None:
+        raise KeyError("Group not found")
+    members = target.setdefault("memberIds", [])
+    if contact_id and contact_id not in members:
+        members.append(contact_id)
+        _save_groups(groups)
+    return target
+
+
+def remove_group_member(group_id: str, contact_id: str) -> dict:
+    groups = _load_groups()
+    target = next((g for g in groups if g.get("id") == group_id), None)
+    if target is None:
+        raise KeyError("Group not found")
+    members = target.setdefault("memberIds", [])
+    if contact_id in members:
+        target["memberIds"] = [m for m in members if m != contact_id]
+        _save_groups(groups)
+    return target
 
 
 def resolve_gal(query: str) -> dict:

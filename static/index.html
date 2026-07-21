@@ -219,11 +219,15 @@
                         <h2>People</h2>
                     </div>
                     <span style="display:flex;gap:4px">
+                        <button onclick="newGroup()" class="btn-sm" title="Create a group for group chat / call / email">＋ New Group</button>
                         <button onclick="openAddContact()" class="btn-sm" title="Add a contact from the GAL or an external email">＋ Add Contact</button>
                     </span>
                 </div>
-                <div id="people-list" class="tile-content">
-                    <p class="tile-placeholder">No contacts yet — click ＋ Add Contact</p>
+                <div class="tile-content" style="display:flex;flex-direction:column;gap:4px;overflow-y:auto">
+                    <div id="people-groups"></div>
+                    <div id="people-list" style="display:flex;flex-direction:column;gap:2px">
+                        <p class="tile-placeholder">No contacts yet — click ＋ Add Contact</p>
+                    </div>
                 </div>
             </div></div>
         </div>
@@ -288,6 +292,25 @@
                     <button onclick="closeModal('people-chat-modal')" class="btn-sm">Cancel</button>
                     <button onclick="sendPeopleChat()" class="btn-sm btn-primary">Send</button>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- People: group edit modal (rename + member checkboxes) -->
+    <div id="group-edit-modal" class="modal hidden" onclick="if(event.target===this)closeModal('group-edit-modal')">
+        <div class="modal-content" style="max-width:440px">
+            <div class="flex justify-between items-center mb-3">
+                <h3 class="text-lg font-semibold">👪 <span id="group-edit-title">Edit Group</span></h3>
+                <button onclick="closeModal('group-edit-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <label class="block text-xs mb-1" style="color:var(--text-muted)">Group name</label>
+            <input type="text" id="group-name-input" class="modal-input" style="margin-bottom:10px" autocomplete="off"
+                onkeydown="if(event.key==='Enter')saveGroup()">
+            <label class="block text-xs mb-1" style="color:var(--text-muted)">Members</label>
+            <div id="group-members-list" style="max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:4px;margin-bottom:10px;background:var(--bg-card)"></div>
+            <div class="flex justify-end gap-2">
+                <button onclick="closeModal('group-edit-modal')" class="btn-sm">Cancel</button>
+                <button onclick="saveGroup()" class="btn-sm btn-primary">Save</button>
             </div>
         </div>
     </div>
@@ -568,6 +591,6 @@
     <div id="toast" class="toast hidden"></div>
 
     <script src="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-all.js"></script>
-    <script src="/static/app.js?v=20260721h"></script>
+    <script src="/static/app.js?v=20260721i"></script>
 </body>
 </html>
