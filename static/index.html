@@ -478,9 +478,12 @@
             <form id="reply-form" onsubmit="replyToEmail(event)">
                 <input type="hidden" id="reply-message-id">
                 <textarea id="reply-body" placeholder="Your reply..." class="modal-input h-32 resize-y" required></textarea>
-                <div class="flex justify-end gap-2 mt-4">
-                    <button type="button" onclick="closeModal('reply-modal')" class="btn-sm">Cancel</button>
-                    <button type="submit" class="btn-sm btn-primary">Reply</button>
+                <div class="flex justify-between items-center gap-2 mt-4">
+                    <button type="button" onclick="draftEmailReply()" id="reply-ai-btn" class="btn-sm" title="Let Copilot draft a reply for you">✨ Reply with AI</button>
+                    <div class="flex gap-2">
+                        <button type="button" onclick="closeModal('reply-modal')" class="btn-sm">Cancel</button>
+                        <button type="submit" class="btn-sm btn-primary">Reply</button>
+                    </div>
                 </div>
             </form>
         </div>
@@ -591,6 +594,6 @@
     <div id="toast" class="toast hidden"></div>
 
     <script src="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-all.js"></script>
-    <script src="/static/app.js?v=20260721i"></script>
+    <script src="/static/app.js?v=20260721j"></script>
 </body>
 </html>

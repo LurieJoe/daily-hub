@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 logger = logging.getLogger("daily-hub")
 from agents.outlook_agent import get_inbox, get_message, send_email, reply_to_email, mark_read, delete_email, move_email, get_folders, respond_to_meeting, process_cancellation, search_inbox
-from agents.triage_engine import log_action, get_suggestions, clear_suggestion, get_triage_stats
+from agents.triage_engine import log_action, get_suggestions, clear_suggestion, get_triage_stats, draft_reply
 
 router = APIRouter(prefix="/api/outlook", tags=["outlook"])
 
@@ -19,6 +19,10 @@ class SendEmailRequest(BaseModel):
 
 class ReplyRequest(BaseModel):
     body: str
+
+
+class DraftReplyRequest(BaseModel):
+    instruction: str = ""
 
 
 class MoveRequest(BaseModel):
@@ -79,6 +83,26 @@ async def reply(message_id: str, req: ReplyRequest):
         return {"status": "replied"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/messages/{message_id:path}/draft-reply")
+async def draft_reply_endpoint(message_id: str, req: DraftReplyRequest | None = None):
+    """Generate an AI-suggested reply draft for a message (does not send)."""
+    try:
+        msg = await get_message(message_id=message_id)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Could not load message: {e}")
+    sender = (msg.get("from", {}) or {}).get("emailAddress", {}) or {}
+    sender_str = sender.get("name") or sender.get("address") or ""
+    body = (msg.get("body", {}) or {}).get("content", "")
+    instruction = (req.instruction if req else "") or ""
+    draft = await draft_reply(
+        subject=msg.get("subject", ""), sender=sender_str, body=body,
+        instruction=instruction,
+    )
+    if not draft:
+        return {"ok": True, "draft": "", "declined": True}
+    return {"ok": True, "draft": draft}
 
 
 @router.post("/messages/{message_id:path}/read")

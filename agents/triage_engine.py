@@ -106,6 +106,72 @@ def _cleanup_ephemeral_sessions(sessions_before: set):
     except Exception as e:
         logger.debug(f"[triage] Session cleanup error (non-fatal): {e}")
 
+
+def _html_to_text(s: str) -> str:
+    """Best-effort strip of HTML tags/entities to plain text for the AI prompt."""
+    if not s:
+        return ""
+    s = re.sub(r"(?is)<(script|style).*?</\1>", " ", s)
+    s = re.sub(r"(?i)<br\s*/?>", "\n", s)
+    s = re.sub(r"(?i)</p>", "\n", s)
+    s = re.sub(r"<[^>]+>", " ", s)
+    s = (s.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<")
+           .replace("&gt;", ">").replace("&quot;", '"').replace("&#39;", "'"))
+    s = re.sub(r"[ \t]+", " ", s)
+    s = re.sub(r"\n\s*\n\s*\n+", "\n\n", s)
+    return s.strip()
+
+
+def _draft_reply_sync(subject: str, sender: str, body: str, instruction: str = "") -> str:
+    """Generate a suggested email reply draft via Copilot CLI (plain text out)."""
+    body_text = _html_to_text(body)[:6000]
+    steer = (f"\nEXTRA GUIDANCE FROM ME (follow this): {instruction.strip()}\n"
+             if instruction and instruction.strip() else "")
+    prompt = f"""You are helping me reply to an email. Write the reply in the first \
+person as me (the recipient).
+
+ORIGINAL EMAIL
+- From: {sender or 'Someone'}
+- Subject: {subject or '(no subject)'}
+- Body:
+{body_text or '(no body)'}
+{steer}
+Write a brief, professional, genuinely helpful reply.
+Rules:
+- Keep it concise (usually 2-5 sentences) and match a normal business email tone.
+- Do NOT invent facts, links, names, dates, numbers, or commitments I have not made.
+- Address the sender's actual questions or requests; if something needs my input \
+you don't have, leave a short clearly-marked placeholder like [confirm date].
+- Return ONLY the reply body text. No subject line, no "To:"/"From:", no quoted \
+original, no signature block, no preamble or surrounding quotes."""
+    try:
+        sessions_before = set(SESSION_STATE_DIR.iterdir()) if SESSION_STATE_DIR.is_dir() else set()
+        result = subprocess.run(
+            [COPILOT_EXE, "-p", prompt, "-s", *_NO_BROWSER_MCP],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=90, cwd=str(Path(__file__).parent.parent),
+        )
+        _cleanup_ephemeral_sessions(sessions_before)
+        if result.returncode != 0:
+            logger.warning(f"[triage] reply draft returncode {result.returncode}: {result.stderr[:200]}")
+            return ""
+        text = (result.stdout or "").strip().strip("`").strip()
+        return text
+    except subprocess.TimeoutExpired:
+        logger.warning("[triage] reply draft generation timed out")
+        return ""
+    except Exception as e:
+        logger.error(f"[triage] reply draft generation error: {e}")
+        return ""
+
+
+async def draft_reply(subject: str, sender: str, body: str, instruction: str = "") -> str:
+    """Async wrapper — generate a single email reply draft on demand."""
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(
+        _ai_executor, _draft_reply_sync, subject, sender, body, instruction
+    )
+
 def _load_stats() -> dict:
     if STATS_FILE.exists():
         try:

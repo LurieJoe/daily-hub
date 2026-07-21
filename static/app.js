@@ -630,6 +630,38 @@ async function replyToEmail(e) {
     }
 }
 
+// ✨ Draft a reply with Copilot. Any text already in the box is passed as extra
+// guidance so the user can steer the draft (e.g. "decline politely, suggest Tue").
+async function draftEmailReply() {
+    const messageId = document.getElementById('reply-message-id')?.value;
+    const bodyEl = document.getElementById('reply-body');
+    const btn = document.getElementById('reply-ai-btn');
+    if (!messageId || !bodyEl) return;
+    const instruction = (bodyEl.value || '').trim();
+    const orig = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '✨ Drafting…'; }
+    try {
+        const resp = await fetch(`/api/outlook/messages/${encodeURIComponent(messageId)}/draft-reply`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ instruction }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+            showToast(data.detail || 'Could not draft a reply');
+        } else if (data.declined || !data.draft) {
+            showToast('Copilot had no useful reply to suggest');
+        } else {
+            bodyEl.value = data.draft;
+            bodyEl.focus();
+        }
+    } catch (e) {
+        showToast('Draft failed');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = orig; }
+    }
+}
+
 async function markRead(messageId) {
     const m = window._outlookMessagesById?.get(messageId);
     if (!m) return;
