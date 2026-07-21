@@ -4175,7 +4175,7 @@ async function runContactSearch(query, explicit) {
         renderContactResults(people);
         if (status) {
             if (people.length) { status.style.color = 'var(--text-muted)'; status.textContent = `${people.length} match${people.length === 1 ? '' : 'es'} — click one, or type an email manually.`; }
-            else if (explicit) { status.style.color = 'var(--text-muted)'; status.textContent = 'No match in your recent Teams/Outlook contacts — type the exact full name, or enter the email manually.'; }
+            else if (explicit) { status.style.color = 'var(--text-muted)'; status.textContent = 'No match — try their alias (e.g. danderse), the exact full name, or enter the email manually.'; }
             else { status.textContent = ''; }
         }
     } catch (e) {

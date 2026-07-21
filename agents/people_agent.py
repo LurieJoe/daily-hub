@@ -264,8 +264,24 @@ def search_local(query: str, teams_names: list[str] | None = None, limit: int = 
     with _com_apartment():
         ns = _get_outlook()
 
-        # 1) Exact-resolve the raw query (precise full names / aliases).
-        _add(_resolve_one(ns, query))
+        # 1) Resolve the query as a name, Exchange alias, or SIP/SMTP address.
+        #    Outlook's Resolve() matches all three, so "Dan Andersen", "danderse",
+        #    "danderse@microsoft.com" and "sip:danderse@microsoft.com" all work.
+        sip = query[4:].strip() if query.lower().startswith("sip:") else query
+        tokens = [query]
+        if sip != query:
+            tokens.append(sip)
+        addr_form = "@" in sip
+        if addr_form:
+            alias = sip.split("@", 1)[0].strip()
+            if alias:
+                tokens.append(alias)
+        for tok in tokens:
+            # When the query is an address, skip the literal self-echo Outlook
+            # returns for any well-formed SMTP and keep only the alias->GAL match.
+            if addr_form and "@" in tok:
+                continue
+            _add(_resolve_one(ns, tok))
 
         # 2) Outlook Contacts folder substring matches.
         for c in _search_outlook_contacts(ns, q):

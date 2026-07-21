@@ -237,12 +237,12 @@
                 <h3 id="contact-modal-title" class="text-lg font-semibold">👥 Add Contact</h3>
                 <button onclick="closeModal('add-contact-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
             </div>
-            <label class="block text-xs mb-1" style="color:var(--text-muted)">Name or alias</label>
+            <label class="block text-xs mb-1" style="color:var(--text-muted)">Enter name or alias</label>
             <div style="display:flex;gap:6px;margin-bottom:6px">
-                <input type="text" id="contact-name" placeholder="e.g. Jane Doe or janedoe" class="modal-input" style="flex:1" autocomplete="off"
+                <input type="text" id="contact-name" placeholder="e.g. Dan Andersen or danderse" class="modal-input" style="flex:1" autocomplete="off"
                     oninput="scheduleContactSearch()"
                     onkeydown="if(event.key==='Enter')resolveContact()">
-                <button onclick="resolveContact()" class="btn-sm btn-primary" title="Search your recent Teams &amp; Outlook contacts" style="white-space:nowrap">🔍 Search</button>
+                <button onclick="resolveContact()" class="btn-sm btn-primary" title="Search by name or alias" style="white-space:nowrap">🔍 Search</button>
             </div>
             <div id="contact-results" class="hidden" style="max-height:180px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;margin-bottom:10px;background:var(--bg-card)"></div>
             <label class="block text-xs mb-1" style="color:var(--text-muted)">Email address <span id="contact-email-hint" style="opacity:0.7"></span></label>
@@ -565,6 +565,6 @@
     <div id="toast" class="toast hidden"></div>
 
     <script src="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-all.js"></script>
-    <script src="/static/app.js?v=20260721c"></script>
+    <script src="/static/app.js?v=20260721d"></script>
 </body>
 </html>
