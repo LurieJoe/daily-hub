@@ -2309,9 +2309,18 @@ function _applyWorkspaceAndRestore(ws) {
 
 // Apply saved workspace assignments from localStorage onto DOM
 function _restoreWsAssignments() {
-    const saved = JSON.parse(localStorage.getItem(WS_ASSIGN_KEY) || '{}');
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(WS_ASSIGN_KEY) || '{}'); } catch (e) { saved = {}; }
+    // The People tile is a dedicated tab and must always live in the 'people'
+    // workspace. If a stale/bad assignment moved it elsewhere (e.g. onto
+    // Dashboard via the ⊞ dropdown), heal it here so it reappears on People.
+    if (saved.people && saved.people !== 'people') {
+        delete saved.people;
+        try { localStorage.setItem(WS_ASSIGN_KEY, JSON.stringify(saved)); } catch (e) {}
+    }
     document.querySelectorAll('.grid-stack-item[data-workspace]').forEach(el => {
         const id = el.getAttribute('gs-id');
+        if (id === 'people') { el.dataset.workspace = 'people'; return; }
         if (id && saved[id]) {
             el.dataset.workspace = saved[id];
         }
@@ -2917,16 +2926,19 @@ function addCloseButtons() {
         const gridItem = header.closest('.grid-stack-item');
         if (!gridItem) return;
 
-        // Workspace assign button
-        const wsBtn = document.createElement('button');
-        wsBtn.className = 'tile-ws-btn';
-        wsBtn.innerHTML = '⊞';
-        wsBtn.title = 'Assign to workspace';
-        wsBtn.onclick = (e) => {
-            e.stopPropagation();
-            _showWsDropdown(gridItem, wsBtn);
-        };
-        header.appendChild(wsBtn);
+        // Workspace assign button — skip the People tile: it's a dedicated tab
+        // (its own workspace), so it must not be reassignable to Dashboard/Skills.
+        if (gridItem.getAttribute('gs-id') !== 'people') {
+            const wsBtn = document.createElement('button');
+            wsBtn.className = 'tile-ws-btn';
+            wsBtn.innerHTML = '⊞';
+            wsBtn.title = 'Assign to workspace';
+            wsBtn.onclick = (e) => {
+                e.stopPropagation();
+                _showWsDropdown(gridItem, wsBtn);
+            };
+            header.appendChild(wsBtn);
+        }
 
         // Minimize button
         const minBtn = document.createElement('button');
