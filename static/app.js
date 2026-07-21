@@ -2542,7 +2542,8 @@ const HARDCODED_TILES = {
     'outlook': 'Outlook Inbox',
     'teams': 'Teams',
     'today': 'Today',
-    'files': 'Recent Files'
+    'files': 'Recent Files',
+    'people': '👥 People'
 };
 
 function _renderSkillList(skills) {
