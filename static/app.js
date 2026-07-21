@@ -4021,7 +4021,7 @@ function renderPeople(contacts) {
             </button>
             <button onclick="callContact('${target}');event.stopPropagation()" title="Call on Teams" class="sc-action"
                 style="background:none;border:none;cursor:pointer;font-size:0.95rem;flex-shrink:0;padding:2px 4px">📞</button>
-            <button onclick="chatContact('${target}');event.stopPropagation()" title="Chat on Teams" class="sc-action"
+            <button onclick="chatContact('${email}','${escJs(c.name || c.email)}','${target}');event.stopPropagation()" title="Chat on Teams" class="sc-action"
                 style="background:none;border:none;cursor:pointer;font-size:0.95rem;flex-shrink:0;padding:2px 4px">💬</button>
             ${phoneBtn}
             <button onclick="emailContact('${email}');event.stopPropagation()" title="Email in Outlook" class="sc-action"
@@ -4039,9 +4039,51 @@ function callContact(target) {
     if (!target) return;
     window.open(`https://teams.microsoft.com/l/call/0/0?users=${encodeURIComponent(target)}`, '_blank');
 }
-function chatContact(target) {
-    if (!target) return;
-    window.open(`https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(target)}`, '_blank');
+// Open an in-app compose modal to send a Teams message (via agency.exe
+// SendMessageToUser) instead of bouncing out to the Teams web/desktop app.
+// email = SMTP/UPN used to send; deepTarget = im||email for the "Open in Teams" fallback.
+let _peopleChatEmail = '';
+function chatContact(email, name, deepTarget) {
+    if (!email) return;
+    _peopleChatEmail = email;
+    const title = document.getElementById('people-chat-title');
+    const sub = document.getElementById('people-chat-sub');
+    const body = document.getElementById('people-chat-body');
+    const status = document.getElementById('people-chat-status');
+    const openLink = document.getElementById('people-chat-openteams');
+    if (title) title.textContent = name || email;
+    if (sub) sub.textContent = email;
+    if (body) body.value = '';
+    if (status) { status.textContent = ''; status.style.color = 'var(--text-muted)'; }
+    if (openLink) openLink.href = `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(deepTarget || email)}`;
+    const modal = document.getElementById('people-chat-modal');
+    if (modal) modal.classList.remove('hidden');
+    if (body) setTimeout(() => body.focus(), 50);
+}
+
+async function sendPeopleChat() {
+    const body = document.getElementById('people-chat-body');
+    const status = document.getElementById('people-chat-status');
+    const content = (body?.value || '').trim();
+    if (!content) { if (status) { status.style.color = '#fbbf24'; status.textContent = 'Type a message first.'; } return; }
+    if (!_peopleChatEmail) return;
+    if (status) { status.style.color = 'var(--text-muted)'; status.textContent = 'Sending…'; }
+    try {
+        const resp = await fetch('/api/teams/send-to-user', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ user_upn: _peopleChatEmail, content }),
+        });
+        if (resp.ok) {
+            closeModal('people-chat-modal');
+            showToast('Message sent on Teams');
+        } else {
+            const err = await resp.json().catch(() => ({}));
+            if (status) { status.style.color = '#f87171'; status.textContent = (err.detail || `Failed (HTTP ${resp.status})`) + ' — try "Open in Teams".'; }
+        }
+    } catch (e) {
+        if (status) { status.style.color = '#f87171'; status.textContent = 'Error: ' + String(e.message || e) + ' — try "Open in Teams".'; }
+    }
 }
 function phoneContact(phone) {
     if (!phone) return;
@@ -4070,6 +4112,7 @@ function openAddContact() {
     if (im) im.value = '';
     if (s) { s.textContent = ''; s.style.color = 'var(--text-muted)'; }
     if (h) h.textContent = '';
+    hideContactResults();
     const modal = document.getElementById('add-contact-modal');
     if (modal) modal.classList.remove('hidden');
     if (n) setTimeout(() => n.focus(), 50);
@@ -4092,38 +4135,131 @@ function openEditContact(id) {
     if (p) p.value = c.phone || '';
     if (im) im.value = c.im || '';
     if (s) { s.textContent = ''; s.style.color = 'var(--text-muted)'; }
+    hideContactResults();
     const modal = document.getElementById('add-contact-modal');
     if (modal) modal.classList.remove('hidden');
     if (e) setTimeout(() => e.focus(), 50);
 }
 
-// Best-effort GAL lookup: fills the email field when an internal name/alias resolves.
+// Debounced live directory search as the user types a name/alias.
+let _contactSearchTimer = null;
+let _contactSearchSeq = 0;
+function scheduleContactSearch() {
+    if (_contactSearchTimer) clearTimeout(_contactSearchTimer);
+    const q = (document.getElementById('contact-name')?.value || '').trim();
+    if (q.length < 2) { hideContactResults(); return; }
+    _contactSearchTimer = setTimeout(() => runContactSearch(q, false), 350);
+}
+
+function hideContactResults() {
+    const box = document.getElementById('contact-results');
+    if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
+}
+
+// Explicit "Search" button / Enter — same search, but surfaces sign-in prompts.
 async function resolveContact() {
-    const nameEl = document.getElementById('contact-name');
-    const emailEl = document.getElementById('contact-email');
+    const q = (document.getElementById('contact-name')?.value || '').trim();
+    if (!q) { const s = document.getElementById('contact-status'); if (s) s.textContent = 'Enter a name or alias first'; return; }
+    await runContactSearch(q, true);
+}
+
+async function runContactSearch(query, explicit) {
     const status = document.getElementById('contact-status');
-    const query = (nameEl?.value || '').trim();
-    if (!query) { if (status) status.textContent = 'Enter a name or alias first'; return; }
-    if (status) { status.style.color = 'var(--text-muted)'; status.textContent = 'Looking up in the GAL…'; }
+    const seq = ++_contactSearchSeq;
+    if (status && explicit) { status.style.color = 'var(--text-muted)'; status.textContent = 'Searching the directory…'; }
     try {
-        const resp = await fetch('/api/people/resolve', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ query }),
-        });
+        const resp = await fetch(`/api/people/search?q=${encodeURIComponent(query)}`);
         const d = await resp.json();
-        if (d.found && d.email) {
-            if (emailEl) emailEl.value = d.email;
-            if (d.name && nameEl) nameEl.value = d.name;
-            if (status) { status.style.color = '#34d399'; status.textContent = `Found: ${d.email}`; }
-        } else if (d.ambiguous) {
-            if (status) { status.style.color = '#fbbf24'; status.textContent = 'Multiple matches — type a more specific name or paste the email.'; }
-        } else {
-            if (status) { status.style.color = 'var(--text-muted)'; status.textContent = 'Not found in the GAL — enter the email address manually (external contact).'; }
+        if (seq !== _contactSearchSeq) return; // a newer keystroke superseded this
+        if (d.signin_required) {
+            hideContactResults();
+            if (status) {
+                status.style.color = '#fbbf24';
+                status.innerHTML = 'Directory search needs a one-time sign-in. ' +
+                    '<a href="#" onclick="event.preventDefault();signInPeopleSearch()" style="color:#60a5fa;text-decoration:underline">Sign in</a>';
+            }
+            return;
+        }
+        const people = d.people || [];
+        renderContactResults(people);
+        if (status) {
+            if (people.length) { status.style.color = 'var(--text-muted)'; status.textContent = `${people.length} match${people.length === 1 ? '' : 'es'} — click one, or type an email manually.`; }
+            else if (explicit) { status.style.color = 'var(--text-muted)'; status.textContent = 'No directory matches — enter the email address manually (external contact).'; }
+            else { status.textContent = ''; }
         }
     } catch (e) {
-        if (status) { status.style.color = '#f87171'; status.textContent = 'Lookup failed — enter the email manually.'; }
+        if (seq !== _contactSearchSeq) return;
+        if (status && explicit) { status.style.color = '#f87171'; status.textContent = 'Search failed — enter the email manually.'; }
     }
+}
+
+function renderContactResults(people) {
+    const box = document.getElementById('contact-results');
+    if (!box) return;
+    if (!people.length) { hideContactResults(); return; }
+    box.innerHTML = people.map(p => {
+        const sub = [p.jobTitle, p.department].filter(Boolean).join(' · ');
+        return `<div onclick="pickContactResult('${escJs(p.name)}','${escJs(p.email)}')"
+             style="padding:7px 10px;cursor:pointer;border-bottom:1px solid var(--border)"
+             onmouseover="this.style.background='var(--bg-hover,rgba(255,255,255,0.06))'"
+             onmouseout="this.style.background='transparent'">
+            <div style="font-size:13px;font-weight:500">${_escHtml(p.name)}</div>
+            <div style="font-size:11px;color:var(--text-muted)">${_escHtml(p.email)}${sub ? ' — ' + _escHtml(sub) : ''}</div>
+        </div>`;
+    }).join('');
+    box.classList.remove('hidden');
+}
+
+function pickContactResult(name, email) {
+    const n = document.getElementById('contact-name');
+    const e = document.getElementById('contact-email');
+    if (n) n.value = name || '';
+    if (e) e.value = email || '';
+    hideContactResults();
+    const status = document.getElementById('contact-status');
+    if (status) { status.style.color = '#34d399'; status.textContent = `Selected: ${email}`; }
+}
+
+async function signInPeopleSearch() {
+    const status = document.getElementById('contact-status');
+    if (status) { status.style.color = 'var(--text-muted)'; status.textContent = 'Starting sign-in…'; }
+    try {
+        const resp = await fetch('/api/people/search/signin', { method: 'POST' });
+        if (!resp.ok) { const err = await resp.json().catch(() => ({})); throw new Error(err.detail || `HTTP ${resp.status}`); }
+        const d = await resp.json();
+        const url = d.verification_uri || 'https://microsoft.com/devicelogin';
+        const code = d.user_code || '';
+        if (status) {
+            status.style.color = '#fbbf24';
+            status.innerHTML = `A sign-in page opened. Enter code <b style="color:#fff;letter-spacing:1px">${_escHtml(code)}</b> ` +
+                `at <a href="${_escHtml(url)}" target="_blank" style="color:#60a5fa;text-decoration:underline">${_escHtml(url)}</a>, then wait…`;
+        }
+        pollPeopleSignin();
+    } catch (e) {
+        if (status) { status.style.color = '#f87171'; status.textContent = 'Sign-in failed: ' + String(e.message || e); }
+    }
+}
+
+// Poll /search/status until the device-code sign-in completes, then re-search.
+let _peopleSigninPolls = 0;
+function pollPeopleSignin() {
+    _peopleSigninPolls = 0;
+    const tick = async () => {
+        _peopleSigninPolls++;
+        try {
+            const r = await fetch('/api/people/search/status');
+            const s = await r.json();
+            if (s.signed_in) {
+                const status = document.getElementById('contact-status');
+                if (status) { status.style.color = '#34d399'; status.textContent = 'Signed in — searching…'; }
+                const q = (document.getElementById('contact-name')?.value || '').trim();
+                if (q) runContactSearch(q, true);
+                return;
+            }
+        } catch (e) { /* keep polling */ }
+        if (_peopleSigninPolls < 100) setTimeout(tick, 3000); // ~5 min
+    };
+    setTimeout(tick, 3000);
 }
 
 async function saveContact() {
