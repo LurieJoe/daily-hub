@@ -184,3 +184,103 @@ def resolve_gal(query: str) -> dict:
             "email": email,
             "ambiguous": False,
         }
+
+
+def _resolve_one(ns, query: str) -> dict | None:
+    """Exact-resolve a single name/alias in an already-open namespace -> {name,email} or None."""
+    try:
+        recipient = ns.CreateRecipient(query)
+        recipient.Resolve()
+    except Exception:
+        return None
+    if not bool(getattr(recipient, "Resolved", False)):
+        return None
+    email = _recipient_smtp(recipient)
+    if not email or "@" not in email:
+        return None
+    return {"name": _name_from_smtp(email) or query, "email": email}
+
+
+def _search_outlook_contacts(ns, q: str, limit: int = 20) -> list[dict]:
+    """Substring-search the user's own Outlook Contacts folder.
+
+    Returns [{name, email}]; entries whose stored address is an Exchange (EX)
+    address (or empty) come back with email="" so the caller can resolve them by
+    exact name. Guard-safe: only reads properties of the user's OWN contact
+    items (FullName/Email1Address), never GAL/other-user objects.
+    """
+    out: list[dict] = []
+    try:
+        folder = ns.GetDefaultFolder(10)  # olFolderContacts
+        items = folder.Items
+        it = items.GetFirst()
+    except Exception as e:  # noqa: BLE001
+        logger.info("[people] contacts folder unavailable: %s", e)
+        return out
+    while it is not None:
+        try:
+            if getattr(it, "Class", 0) == 40:  # olContact
+                name = (getattr(it, "FullName", "") or "").strip()
+                email = (getattr(it, "Email1Address", "") or "").strip()
+                atype = (getattr(it, "Email1AddressType", "") or "").upper()
+                if q in f"{name} {email}".lower():
+                    if atype == "EX" or "@" not in email:
+                        email = ""  # not a usable SMTP — resolve by name later
+                    out.append({"name": name, "email": email})
+        except Exception:
+            pass
+        if len(out) >= limit:
+            break
+        try:
+            it = items.GetNext()
+        except Exception:
+            break
+    return out
+
+
+def search_local(query: str, teams_names: list[str] | None = None, limit: int = 20) -> list[dict]:
+    """No-consent local people search.
+
+    Fuzzy-discovers candidates from the user's Outlook Contacts folder and their
+    recent Teams chat partners (teams_names), then resolves each to an
+    authoritative SMTP via Outlook's GAL exact-resolve. Also exact-resolves the
+    raw query itself. All within one COM apartment for speed.
+
+    Returns [{name, email, jobTitle, department}] (job/dept blank — kept so the
+    frontend's shared result renderer works). Deduped by email.
+    """
+    query = (query or "").strip()
+    if len(query) < 2:
+        return []
+    q = query.lower()
+    out: dict[str, dict] = {}
+
+    def _add(entry: dict | None) -> None:
+        if entry and entry.get("email"):
+            out.setdefault(entry["email"].lower(),
+                           {"name": entry["name"], "email": entry["email"],
+                            "jobTitle": "", "department": ""})
+
+    with _com_apartment():
+        ns = _get_outlook()
+
+        # 1) Exact-resolve the raw query (precise full names / aliases).
+        _add(_resolve_one(ns, query))
+
+        # 2) Outlook Contacts folder substring matches.
+        for c in _search_outlook_contacts(ns, q):
+            email = c.get("email") or ""
+            name = c.get("name") or ""
+            if email and "@" in email:
+                _add({"name": name or _name_from_smtp(email), "email": email})
+            elif name:
+                _add(_resolve_one(ns, name))
+
+        # 3) Recent Teams chat partners whose display name matches -> resolve email.
+        for nm in (teams_names or []):
+            if len(out) >= limit:
+                break
+            if q in (nm or "").lower():
+                _add(_resolve_one(ns, nm))
+
+    return list(out.values())[:limit]

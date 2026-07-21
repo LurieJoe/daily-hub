@@ -4156,7 +4156,7 @@ function hideContactResults() {
     if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
 }
 
-// Explicit "Search" button / Enter — same search, but surfaces sign-in prompts.
+// Explicit "Search" button / Enter.
 async function resolveContact() {
     const q = (document.getElementById('contact-name')?.value || '').trim();
     if (!q) { const s = document.getElementById('contact-status'); if (s) s.textContent = 'Enter a name or alias first'; return; }
@@ -4166,25 +4166,16 @@ async function resolveContact() {
 async function runContactSearch(query, explicit) {
     const status = document.getElementById('contact-status');
     const seq = ++_contactSearchSeq;
-    if (status && explicit) { status.style.color = 'var(--text-muted)'; status.textContent = 'Searching the directory…'; }
+    if (status && explicit) { status.style.color = 'var(--text-muted)'; status.textContent = 'Searching your contacts…'; }
     try {
         const resp = await fetch(`/api/people/search?q=${encodeURIComponent(query)}`);
         const d = await resp.json();
         if (seq !== _contactSearchSeq) return; // a newer keystroke superseded this
-        if (d.signin_required) {
-            hideContactResults();
-            if (status) {
-                status.style.color = '#fbbf24';
-                status.innerHTML = 'Directory search needs a one-time sign-in. ' +
-                    '<a href="#" onclick="event.preventDefault();signInPeopleSearch()" style="color:#60a5fa;text-decoration:underline">Sign in</a>';
-            }
-            return;
-        }
         const people = d.people || [];
         renderContactResults(people);
         if (status) {
             if (people.length) { status.style.color = 'var(--text-muted)'; status.textContent = `${people.length} match${people.length === 1 ? '' : 'es'} — click one, or type an email manually.`; }
-            else if (explicit) { status.style.color = 'var(--text-muted)'; status.textContent = 'No directory matches — enter the email address manually (external contact).'; }
+            else if (explicit) { status.style.color = 'var(--text-muted)'; status.textContent = 'No match in your recent Teams/Outlook contacts — type the exact full name, or enter the email manually.'; }
             else { status.textContent = ''; }
         }
     } catch (e) {
@@ -4218,48 +4209,6 @@ function pickContactResult(name, email) {
     hideContactResults();
     const status = document.getElementById('contact-status');
     if (status) { status.style.color = '#34d399'; status.textContent = `Selected: ${email}`; }
-}
-
-async function signInPeopleSearch() {
-    const status = document.getElementById('contact-status');
-    if (status) { status.style.color = 'var(--text-muted)'; status.textContent = 'Starting sign-in…'; }
-    try {
-        const resp = await fetch('/api/people/search/signin', { method: 'POST' });
-        if (!resp.ok) { const err = await resp.json().catch(() => ({})); throw new Error(err.detail || `HTTP ${resp.status}`); }
-        const d = await resp.json();
-        const url = d.verification_uri || 'https://microsoft.com/devicelogin';
-        const code = d.user_code || '';
-        if (status) {
-            status.style.color = '#fbbf24';
-            status.innerHTML = `A sign-in page opened. Enter code <b style="color:#fff;letter-spacing:1px">${_escHtml(code)}</b> ` +
-                `at <a href="${_escHtml(url)}" target="_blank" style="color:#60a5fa;text-decoration:underline">${_escHtml(url)}</a>, then wait…`;
-        }
-        pollPeopleSignin();
-    } catch (e) {
-        if (status) { status.style.color = '#f87171'; status.textContent = 'Sign-in failed: ' + String(e.message || e); }
-    }
-}
-
-// Poll /search/status until the device-code sign-in completes, then re-search.
-let _peopleSigninPolls = 0;
-function pollPeopleSignin() {
-    _peopleSigninPolls = 0;
-    const tick = async () => {
-        _peopleSigninPolls++;
-        try {
-            const r = await fetch('/api/people/search/status');
-            const s = await r.json();
-            if (s.signed_in) {
-                const status = document.getElementById('contact-status');
-                if (status) { status.style.color = '#34d399'; status.textContent = 'Signed in — searching…'; }
-                const q = (document.getElementById('contact-name')?.value || '').trim();
-                if (q) runContactSearch(q, true);
-                return;
-            }
-        } catch (e) { /* keep polling */ }
-        if (_peopleSigninPolls < 100) setTimeout(tick, 3000); // ~5 min
-    };
-    setTimeout(tick, 3000);
 }
 
 async function saveContact() {

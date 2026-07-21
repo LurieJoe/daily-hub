@@ -13,7 +13,6 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from agents import people_agent
-from agents import graph_people
 
 router = APIRouter(prefix="/api/people", tags=["people"])
 logger = logging.getLogger("daily-hub")
@@ -98,37 +97,34 @@ async def resolve_person(req: ResolveRequest):
 
 @router.get("/search")
 async def search_people(q: str = ""):
-    """Fuzzy directory search via Microsoft Graph /me/people.
+    """No-consent local people search.
 
-    Returns {signin_required, people:[{name,email,jobTitle,department}]}.
-    Unlike /resolve (Outlook exact-match), this does real partial-name search.
+    Fuzzy-discovers candidates from the user's recent Teams chat partners and
+    Outlook Contacts folder, then resolves each to an SMTP via Outlook. Real
+    directory (GAL) search would require Graph + IT-admin consent in this tenant.
+    Returns {signin_required:false, people:[{name,email,jobTitle,department}]}.
     """
+    q = (q or "").strip()
+    if len(q) < 2:
+        return {"signin_required": False, "people": []}
+
+    teams_names: list[str] = []
     try:
-        return await asyncio.to_thread(graph_people.search_people, q)
+        from routers import teams_router
+        contacts = await teams_router._build_contacts()
+        teams_names = [c.get("name", "") for c in contacts if c.get("name")]
     except Exception as e:
-        logger.info("[people] graph search failed: %s", e)
+        logger.info("[people] teams contacts unavailable for search: %s", e)
+
+    try:
+        people = await asyncio.to_thread(people_agent.search_local, q, teams_names)
+    except Exception as e:
+        logger.info("[people] local search failed: %s", e)
         return {"signin_required": False, "people": [], "error": str(e)}
+    return {"signin_required": False, "people": people}
 
 
 @router.get("/search/status")
 async def search_status():
-    """Whether the Graph people-search token is present (signed in)."""
-    try:
-        signed_in = await asyncio.to_thread(graph_people.is_signed_in)
-    except Exception:
-        signed_in = False
-    return {"signed_in": signed_in}
-
-
-@router.post("/search/signin")
-async def search_signin():
-    """Start device-code sign-in for People.Read.
-
-    Returns {user_code, verification_uri, message}. A background thread completes
-    the sign-in; the frontend polls /search/status until signed_in is true.
-    """
-    try:
-        return await asyncio.to_thread(graph_people.start_device_signin)
-    except Exception as e:
-        logger.info("[people] graph sign-in failed: %s", e)
-        raise HTTPException(status_code=400, detail=str(e))
+    """Local search needs no sign-in; always reports ready."""
+    return {"signed_in": True}
