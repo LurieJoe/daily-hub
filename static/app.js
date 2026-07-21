@@ -4007,24 +4007,31 @@ function renderPeople(contacts) {
                 style="background:none;border:none;cursor:pointer;font-size:0.95rem;flex-shrink:0;padding:2px 4px">📱</button>`
             : '';
         return `
-        <div class="mail-item" style="display:flex;align-items:center;gap:8px">
-            <span style="width:26px;height:26px;border-radius:50%;background:rgba(52,211,153,0.18);color:#34d399;display:inline-flex;align-items:center;justify-content:center;font-size:0.75rem;font-weight:600;flex-shrink:0">${_escHtml(initials)}</span>
-            <span style="flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.15">
-                <span class="truncate" style="font-size:0.85rem;display:flex;align-items:center;gap:6px">${_escHtml(c.name || c.email)}${ext}</span>
-                <span class="truncate" style="font-size:0.7rem;color:var(--text-muted)">${_escHtml(c.email)}</span>
-            </span>
-            <button onclick="callContact('${target}')" title="Call on Teams" class="sc-action"
+        <div class="mail-item people-row" data-pc-id="${escAttr(c.id)}" style="display:flex;align-items:center;gap:8px">
+            <span class="pc-drag-handle" title="Drag to reorder"
+                style="cursor:grab;color:var(--text-muted);flex-shrink:0;padding:2px 2px;font-size:0.9rem;user-select:none"
+                onmouseover="this.style.color='var(--text-primary)'" onmouseout="this.style.color='var(--text-muted)'">☰</span>
+            <button onclick="openEditContact('${escJs(c.id)}')" title="Click to edit"
+                style="flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:none;border:none;color:var(--text-primary);cursor:pointer;text-align:left;padding:0">
+                <span style="width:26px;height:26px;border-radius:50%;background:rgba(52,211,153,0.18);color:#34d399;display:inline-flex;align-items:center;justify-content:center;font-size:0.75rem;font-weight:600;flex-shrink:0">${_escHtml(initials)}</span>
+                <span style="flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.15">
+                    <span class="truncate" style="font-size:0.85rem;display:flex;align-items:center;gap:6px">${_escHtml(c.name || c.email)}${ext}</span>
+                    <span class="truncate" style="font-size:0.7rem;color:var(--text-muted)">${_escHtml(c.email)}</span>
+                </span>
+            </button>
+            <button onclick="callContact('${target}');event.stopPropagation()" title="Call on Teams" class="sc-action"
                 style="background:none;border:none;cursor:pointer;font-size:0.95rem;flex-shrink:0;padding:2px 4px">📞</button>
-            <button onclick="chatContact('${target}')" title="Chat on Teams" class="sc-action"
+            <button onclick="chatContact('${target}');event.stopPropagation()" title="Chat on Teams" class="sc-action"
                 style="background:none;border:none;cursor:pointer;font-size:0.95rem;flex-shrink:0;padding:2px 4px">💬</button>
             ${phoneBtn}
-            <button onclick="emailContact('${email}')" title="Email in Outlook" class="sc-action"
+            <button onclick="emailContact('${email}');event.stopPropagation()" title="Email in Outlook" class="sc-action"
                 style="background:none;border:none;cursor:pointer;font-size:0.95rem;flex-shrink:0;padding:2px 4px">✉️</button>
-            <button onclick="deleteContact('${escJs(c.id)}')" title="Remove contact" class="sc-action"
+            <button onclick="deleteContact('${escJs(c.id)}');event.stopPropagation()" title="Remove contact" class="sc-action"
                 style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:0.8rem;flex-shrink:0;padding:2px 4px"
                 onmouseover="this.style.color='#f87171'" onmouseout="this.style.color='var(--text-muted)'">✕</button>
         </div>`;
     }).join('');
+    _wirePeopleDrag(el);
 }
 
 // target = a Teams IM/SIP address or an email; email = SMTP for mailto.
@@ -4045,7 +4052,12 @@ function emailContact(email) {
     window.location.href = `mailto:${email}`;
 }
 
+let _editingContactId = null;
+
 function openAddContact() {
+    _editingContactId = null;
+    const title = document.getElementById('contact-modal-title');
+    if (title) title.textContent = '👥 Add Contact';
     const n = document.getElementById('contact-name');
     const e = document.getElementById('contact-email');
     const p = document.getElementById('contact-phone');
@@ -4061,6 +4073,28 @@ function openAddContact() {
     const modal = document.getElementById('add-contact-modal');
     if (modal) modal.classList.remove('hidden');
     if (n) setTimeout(() => n.focus(), 50);
+}
+
+// Open the modal pre-filled to edit an existing contact (all fields editable).
+function openEditContact(id) {
+    const c = (window._people || []).find(x => x.id === id);
+    if (!c) return;
+    _editingContactId = id;
+    const title = document.getElementById('contact-modal-title');
+    if (title) title.textContent = '✎ Edit Contact';
+    const n = document.getElementById('contact-name');
+    const e = document.getElementById('contact-email');
+    const p = document.getElementById('contact-phone');
+    const im = document.getElementById('contact-im');
+    const s = document.getElementById('contact-status');
+    if (n) n.value = c.name || '';
+    if (e) e.value = c.email || '';
+    if (p) p.value = c.phone || '';
+    if (im) im.value = c.im || '';
+    if (s) { s.textContent = ''; s.style.color = 'var(--text-muted)'; }
+    const modal = document.getElementById('add-contact-modal');
+    if (modal) modal.classList.remove('hidden');
+    if (e) setTimeout(() => e.focus(), 50);
 }
 
 // Best-effort GAL lookup: fills the email field when an internal name/alias resolves.
@@ -4103,9 +4137,10 @@ async function saveContact() {
         return;
     }
     const external = !/@microsoft\.com$/i.test(email);
+    const editing = _editingContactId;
     try {
-        const resp = await fetch('/api/people', {
-            method: 'POST',
+        const resp = await fetch(editing ? `/api/people/${encodeURIComponent(editing)}` : '/api/people', {
+            method: editing ? 'PUT' : 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name, email, external, phone, im }),
         });
@@ -4113,8 +4148,9 @@ async function saveContact() {
             const err = await resp.json().catch(() => ({}));
             throw new Error(err.detail || `HTTP ${resp.status}`);
         }
+        _editingContactId = null;
         closeModal('add-contact-modal');
-        showToast('Contact added');
+        showToast(editing ? 'Contact updated' : 'Contact added');
         loadPeople();
     } catch (e) {
         if (status) { status.style.color = '#f87171'; status.textContent = String(e.message || e); }
@@ -4132,6 +4168,68 @@ async function deleteContact(id) {
     } catch (e) {
         showToast('Could not remove contact');
     }
+}
+
+// Drag-to-reorder for contact rows. Mirrors the Shortcuts tile: the drag gesture
+// starts only from the ☰ handle so the row's edit/action buttons stay clickable.
+// On drop, the new order is persisted server-side via /api/people/reorder.
+function _wirePeopleDrag(container) {
+    let draggedId = null;
+    container.querySelectorAll('.people-row').forEach(row => {
+        const handle = row.querySelector('.pc-drag-handle');
+        if (handle) {
+            handle.addEventListener('mousedown', () => { row.setAttribute('draggable', 'true'); });
+            handle.addEventListener('mouseup', () => { row.removeAttribute('draggable'); });
+        }
+        row.addEventListener('dragstart', (e) => {
+            draggedId = row.dataset.pcId;
+            e.dataTransfer.effectAllowed = 'move';
+            try { e.dataTransfer.setData('text/plain', draggedId); } catch {}
+            row.style.opacity = '0.4';
+        });
+        row.addEventListener('dragend', () => {
+            row.style.opacity = '';
+            row.removeAttribute('draggable');
+            container.querySelectorAll('.people-row').forEach(r => { r.style.borderTop = ''; r.style.borderBottom = ''; });
+        });
+        row.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            const rect = row.getBoundingClientRect();
+            const before = (e.clientY - rect.top) < rect.height / 2;
+            row.style.borderTop = before ? '2px solid #34d399' : '';
+            row.style.borderBottom = before ? '' : '2px solid #34d399';
+        });
+        row.addEventListener('dragleave', () => { row.style.borderTop = ''; row.style.borderBottom = ''; });
+        row.addEventListener('drop', (e) => {
+            e.preventDefault();
+            const rect = row.getBoundingClientRect();
+            const before = (e.clientY - rect.top) < rect.height / 2;
+            const targetId = row.dataset.pcId;
+            const dragId = draggedId || (e.dataTransfer && e.dataTransfer.getData('text/plain'));
+            _reorderContact(dragId, targetId, before);
+        });
+    });
+}
+
+function _reorderContact(dragId, targetId, placeBefore) {
+    if (!dragId || dragId === targetId) return;
+    const list = window._people || [];
+    const from = list.findIndex(c => c.id === dragId);
+    if (from === -1) return;
+    const [moved] = list.splice(from, 1);
+    let to = list.findIndex(c => c.id === targetId);
+    if (to === -1) { list.splice(from, 0, moved); return; }
+    if (!placeBefore) to += 1;
+    list.splice(to, 0, moved);
+    window._people = list;
+    renderPeople(list);
+    // Persist the new order (fire-and-forget; UI already reflects it).
+    fetch('/api/people/reorder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: list.map(c => c.id) }),
+    }).catch(() => showToast('Could not save new order'));
 }
 
 async function refreshFiles() {

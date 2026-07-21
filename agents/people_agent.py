@@ -47,8 +47,8 @@ def _save(contacts: list[dict]) -> None:
 
 
 def list_contacts() -> list[dict]:
-    """Contacts sorted by display name (case-insensitive)."""
-    return sorted(_load(), key=lambda c: (c.get("name") or "").lower())
+    """Contacts in their stored order (drag-to-reorder persists this order)."""
+    return _load()
 
 
 def add_contact(name: str, email: str, external: bool = False,
@@ -99,6 +99,48 @@ def delete_contact(contact_id: str) -> bool:
         return False
     _save(remaining)
     return True
+
+
+def update_contact(contact_id: str, name: str, email: str, external: bool = False,
+                   phone: str = "", im: str = "") -> dict:
+    """Update every field of an existing contact (identified by id).
+
+    Unlike add_contact this keeps the contact's id and list position, so an edit
+    never reorders the list. The email may be changed; it must stay valid and
+    must not collide with a *different* contact's email.
+    """
+    name = (name or "").strip()
+    email = (email or "").strip()
+    phone = (phone or "").strip()
+    im = (im or "").strip()
+    if not email or "@" not in email:
+        raise ValueError("A valid email address is required")
+    if not name:
+        name = _name_from_smtp(email)
+
+    contacts = _load()
+    target = next((c for c in contacts if c.get("id") == contact_id), None)
+    if target is None:
+        raise KeyError("Contact not found")
+    for c in contacts:
+        if c is not target and (c.get("email") or "").lower() == email.lower():
+            raise ValueError("Another contact already uses that email")
+
+    target.update({"name": name, "email": email, "external": external,
+                   "phone": phone, "im": im})
+    _save(contacts)
+    return target
+
+
+def reorder(ordered_ids: list[str]) -> list[dict]:
+    """Persist a new contact order. Ids not listed keep their relative order at the end."""
+    contacts = _load()
+    by_id = {c.get("id"): c for c in contacts}
+    reordered = [by_id[i] for i in ordered_ids if i in by_id]
+    seen = set(ordered_ids)
+    reordered += [c for c in contacts if c.get("id") not in seen]
+    _save(reordered)
+    return reordered
 
 
 def resolve_gal(query: str) -> dict:

@@ -30,6 +30,10 @@ class ResolveRequest(BaseModel):
     query: str
 
 
+class ReorderRequest(BaseModel):
+    ids: list[str]
+
+
 @router.get("")
 async def get_people():
     return {"contacts": people_agent.list_contacts()}
@@ -47,6 +51,29 @@ async def add_person(req: AddContactRequest):
         logger.exception("[people] add failed")
         raise HTTPException(status_code=500, detail=str(e))
     return {"status": "ok", "contact": contact}
+
+
+@router.put("/{contact_id}")
+async def update_person(contact_id: str, req: AddContactRequest):
+    try:
+        contact = await asyncio.to_thread(
+            people_agent.update_contact, contact_id, req.name, req.email,
+            req.external, req.phone, req.im,
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.exception("[people] update failed")
+        raise HTTPException(status_code=500, detail=str(e))
+    return {"status": "ok", "contact": contact}
+
+
+@router.post("/reorder")
+async def reorder_people(req: ReorderRequest):
+    contacts = await asyncio.to_thread(people_agent.reorder, req.ids)
+    return {"status": "ok", "contacts": contacts}
 
 
 @router.delete("/{contact_id}")
