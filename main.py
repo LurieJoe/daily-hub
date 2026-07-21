@@ -14,7 +14,7 @@ from config import settings
 from agents.base import subscribe, unsubscribe
 from agents.outlook_agent import OutlookAgent
 from agents.triage_engine import get_triage_stats
-from routers import auth_router, outlook_router, teams_router, skills_router, files_router, launcher_router
+from routers import auth_router, outlook_router, teams_router, skills_router, files_router, launcher_router, people_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
 logger = logging.getLogger("daily-hub")
@@ -53,6 +53,7 @@ app.include_router(teams_router.router)
 app.include_router(skills_router.router)
 app.include_router(files_router.router)
 app.include_router(launcher_router.router)
+app.include_router(people_router.router)
 
 
 # SSE endpoint for real-time updates

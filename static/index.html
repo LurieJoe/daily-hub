@@ -38,17 +38,23 @@
             <div id="workspace-switcher" style="display:inline-flex;gap:2px;margin-left:16px;background:rgba(255,255,255,0.1);border-radius:6px;padding:2px">
                 <button onclick="switchWorkspace('dashboard')" data-ws="dashboard" class="ws-btn ws-active" title="Outlook, Teams, Calendar">🏠 Dashboard</button>
                 <button onclick="switchWorkspace('skills')" data-ws="skills" class="ws-btn" title="Skills & Agents">⚡ Skills</button>
+                <button onclick="switchWorkspace('people')" data-ws="people" class="ws-btn" title="Contacts — call, chat, or email">👥 People</button>
             </div>
-            <button onclick="addAgent()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition" title="Add a new tile">＋ Add Tile</button>
-            <button onclick="addShortcut('header')" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition" title="Add a shortcut to launch any app or file">＋ Add Shortcut</button>
+            <div style="display:flex;flex-direction:column;gap:3px;flex-shrink:0;margin-left:4px">
+                <button onclick="addAgent()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-0.5 rounded-md text-xs transition" style="text-align:center" title="Add a new tile">＋ Add Tile</button>
+                <button onclick="addShortcut('header')" class="bg-white/10 hover:bg-white/20 text-white px-3 py-0.5 rounded-md text-xs transition" style="text-align:center" title="Add a shortcut to launch any app or file">＋ Add Shortcut</button>
+            </div>
+            <span style="width:1px;align-self:stretch;background:rgba(255,255,255,0.22);margin:4px 4px;flex-shrink:0"></span>
             <span id="header-shortcuts" class="hdr-scroll" style="display:flex;gap:4px;align-items:center;min-width:0;overflow-x:auto;overflow-y:hidden"></span>
         </div>
         <div class="flex items-center gap-4">
-            <div style="position:relative">
-                <button onclick="toggleThemeMenu()" id="theme-toggle" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition" title="Change theme">🎨 Theme</button>
-                <div id="theme-menu" class="theme-menu hidden"></div>
+            <div style="display:flex;flex-direction:column;gap:3px;flex-shrink:0">
+                <button onclick="resetLayout()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-0.5 rounded-md text-xs transition" style="text-align:center" title="Reset tile layout">⟲ Reset Layout</button>
+                <div style="position:relative">
+                    <button onclick="toggleThemeMenu()" id="theme-toggle" class="bg-white/10 hover:bg-white/20 text-white px-3 py-0.5 rounded-md text-xs transition" style="width:100%;text-align:center" title="Change theme">🎨 Theme</button>
+                    <div id="theme-menu" class="theme-menu hidden"></div>
+                </div>
             </div>
-            <button onclick="resetLayout()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-1 rounded-md text-xs transition" title="Reset tile layout">⟲ Reset Layout</button>
             <span id="auth-status" class="text-sm opacity-80">Checking...</span>
             <button id="auth-btn" onclick="handleAuth()" class="bg-white/20 hover:bg-white/30 text-white px-4 py-1.5 rounded-md text-sm transition">
                 Sign In
@@ -204,6 +210,60 @@
             </div></div>
         </div>
 
+        <!-- People tile (People workspace) -->
+        <div class="grid-stack-item" gs-id="people" gs-w="5" gs-h="5" gs-x="0" gs-y="0" gs-min-w="2" gs-min-h="2" data-workspace="people">
+            <div class="grid-stack-item-content"><div class="tile" data-agent="people">
+                <div class="tile-header drag-handle">
+                    <div class="tile-title">
+                        <span class="tile-icon" style="background:rgba(52,211,153,0.15);color:#34d399">👥</span>
+                        <h2>People</h2>
+                    </div>
+                    <span style="display:flex;gap:4px">
+                        <button onclick="openAddContact()" class="btn-sm" title="Add a contact from the GAL or an external email">＋ Add Contact</button>
+                    </span>
+                </div>
+                <div id="people-list" class="tile-content">
+                    <p class="tile-placeholder">No contacts yet — click ＋ Add Contact</p>
+                </div>
+            </div></div>
+        </div>
+
+    </div>
+
+    <!-- Add Contact Modal (People tab) -->
+    <div id="add-contact-modal" class="modal hidden" onclick="if(event.target===this)closeModal('add-contact-modal')">
+        <div class="modal-content" style="max-width:440px">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-semibold">👥 Add Contact</h3>
+                <button onclick="closeModal('add-contact-modal')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+            </div>
+            <label class="block text-xs mb-1" style="color:var(--text-muted)">Name or alias</label>
+            <div style="display:flex;gap:6px;margin-bottom:10px">
+                <input type="text" id="contact-name" placeholder="e.g. Jane Doe or janedoe" class="modal-input" style="flex:1" autocomplete="off"
+                    onkeydown="if(event.key==='Enter')resolveContact()">
+                <button onclick="resolveContact()" class="btn-sm btn-primary" title="Look up in the Global Address List" style="white-space:nowrap">🔍 Look up</button>
+            </div>
+            <label class="block text-xs mb-1" style="color:var(--text-muted)">Email address <span id="contact-email-hint" style="opacity:0.7"></span></label>
+            <input type="email" id="contact-email" placeholder="name@company.com (required for external)" class="modal-input" style="margin-bottom:10px" autocomplete="off"
+                onkeydown="if(event.key==='Enter')saveContact()">
+            <div style="display:flex;gap:10px;margin-bottom:6px">
+                <div style="flex:1">
+                    <label class="block text-xs mb-1" style="color:var(--text-muted)">Phone <span style="opacity:0.7">(optional)</span></label>
+                    <input type="tel" id="contact-phone" placeholder="+1 555 123 4567" class="modal-input" autocomplete="off"
+                        onkeydown="if(event.key==='Enter')saveContact()">
+                </div>
+                <div style="flex:1">
+                    <label class="block text-xs mb-1" style="color:var(--text-muted)">Teams IM address <span style="opacity:0.7">(optional)</span></label>
+                    <input type="text" id="contact-im" placeholder="Teams/SIP address" class="modal-input" autocomplete="off"
+                        onkeydown="if(event.key==='Enter')saveContact()">
+                </div>
+            </div>
+            <p id="contact-status" class="text-xs" style="min-height:1.1em;margin-bottom:10px;color:var(--text-muted)"></p>
+            <div class="flex justify-end gap-2">
+                <button onclick="closeModal('add-contact-modal')" class="btn-sm">Cancel</button>
+                <button onclick="saveContact()" class="btn-sm btn-primary">Add</button>
+            </div>
+        </div>
     </div>
 
     <!-- Hidden Files Modal -->

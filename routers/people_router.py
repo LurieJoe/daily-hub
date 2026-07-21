@@ -1,0 +1,68 @@
+"""People router — CRUD + GAL resolution for the People tab's contact list.
+
+Contacts back a "speed dial" of people you reach often. The frontend renders
+Teams call / Teams chat / Outlook email actions from each contact's SMTP address
+(via deep links), so this router only needs to store contacts and offer a
+best-effort GAL lookup for adding internal people by name/alias.
+"""
+
+import asyncio
+import logging
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from agents import people_agent
+
+router = APIRouter(prefix="/api/people", tags=["people"])
+logger = logging.getLogger("daily-hub")
+
+
+class AddContactRequest(BaseModel):
+    name: str = ""
+    email: str = ""
+    external: bool = False
+    phone: str = ""
+    im: str = ""
+
+
+class ResolveRequest(BaseModel):
+    query: str
+
+
+@router.get("")
+async def get_people():
+    return {"contacts": people_agent.list_contacts()}
+
+
+@router.post("")
+async def add_person(req: AddContactRequest):
+    try:
+        contact = await asyncio.to_thread(
+            people_agent.add_contact, req.name, req.email, req.external, req.phone, req.im
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.exception("[people] add failed")
+        raise HTTPException(status_code=500, detail=str(e))
+    return {"status": "ok", "contact": contact}
+
+
+@router.delete("/{contact_id}")
+async def delete_person(contact_id: str):
+    ok = await asyncio.to_thread(people_agent.delete_contact, contact_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    return {"status": "ok"}
+
+
+@router.post("/resolve")
+async def resolve_person(req: ResolveRequest):
+    """Best-effort GAL lookup so internal people can be added by name/alias."""
+    try:
+        result = await asyncio.to_thread(people_agent.resolve_gal, req.query)
+    except Exception as e:
+        logger.info("[people] resolve failed: %s", e)
+        return {"found": False, "name": req.query, "email": "", "ambiguous": False}
+    return result

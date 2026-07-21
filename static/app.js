@@ -2280,7 +2280,10 @@ function _applyWorkspaceAndRestore(ws) {
     allTiles.forEach(el => {
         if (!isMember(el)) return;
         const id = el.getAttribute('gs-id');
-        const p = id && posMap[id];
+        // Prefer the saved position; otherwise fall back to the tile's authored
+        // default (not its current gs-y, which GridStack may have clobbered when
+        // the tile was compacted out of the initial workspace on load).
+        const p = (id && posMap[id]) || (id && _defaultTilePos[id]);
         // Seed the saved position onto the element's attributes so a re-attach
         // via makeWidget() lands it directly in the right cell.
         if (p) {
@@ -2298,6 +2301,10 @@ function _applyWorkspaceAndRestore(ws) {
     });
 
     grid.commit();
+
+    // Lazy-load the People tab's contacts the first time it's shown (and refresh
+    // on each switch so external edits/adds appear without a full page reload).
+    if (ws === 'people') loadPeople();
 }
 
 // Apply saved workspace assignments from localStorage onto DOM
@@ -2377,6 +2384,10 @@ const REMOVED_TILES_KEY = 'daily-hub-removed-tiles';
 
 function _wsLayoutKey(ws) { return LAYOUT_KEY_PREFIX + (ws || _currentWorkspace); }
 
+// Authored (HTML) tile positions, captured once before GridStack moves anything.
+// Used as the fallback position when a workspace has no saved layout for a tile.
+const _defaultTilePos = {};
+
 // Write a workspace's saved tile positions onto the DOM gs-* attributes BEFORE
 // GridStack initializes. GridStack reads these attrs on init, so tiles render
 // directly in their saved spots — eliminating the visible "shift" that happened
@@ -2398,6 +2409,22 @@ function _preapplySavedLayout(ws) {
 }
 
 function initGrid() {
+    // Snapshot each tile's authored (HTML) position BEFORE GridStack.init or any
+    // workspace-switch can move it. GridStack compacts on init and may push a
+    // tile that isn't a member of the initial workspace down the grid (writing a
+    // stale gs-y onto its element); without this snapshot, switching to that
+    // tile's workspace later would restore it at the pushed-down position instead
+    // of its authored spot (e.g. the People tile landing at y=13 instead of y=0).
+    if (!Object.keys(_defaultTilePos).length) {
+        document.querySelectorAll('.grid-stack-item[gs-id]').forEach(el => {
+            _defaultTilePos[el.getAttribute('gs-id')] = {
+                x: parseInt(el.getAttribute('gs-x')) || 0,
+                y: parseInt(el.getAttribute('gs-y')) || 0,
+                w: parseInt(el.getAttribute('gs-w')) || 2,
+                h: parseInt(el.getAttribute('gs-h')) || 2,
+            };
+        });
+    }
     // Seed saved positions into the DOM before init so nothing animates on load.
     _preapplySavedLayout(_currentWorkspace);
 
@@ -3937,6 +3964,174 @@ function _wireShortcutDrag(container) {
             _reorderShortcut(dragId, targetId, before);
         });
     });
+}
+
+// ── People tab: contacts with Teams call / chat + Outlook email ──────────────
+// Contacts live server-side (people.json) and each carries an SMTP address that
+// the actions below turn into deep links. Teams call/chat use the documented
+// deep-link format; email uses mailto: (opens the default handler, i.e. Outlook).
+async function loadPeople() {
+    const el = document.getElementById('people-list');
+    if (!el) return;
+    if (!el.children.length || el.querySelector('.tile-placeholder')) {
+        el.innerHTML = '<p class="tile-placeholder" style="animation:pulse 1.5s infinite">Loading contacts…</p>';
+    }
+    try {
+        const resp = await fetch('/api/people');
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        window._people = data.contacts || [];
+        renderPeople(window._people);
+    } catch (e) {
+        el.innerHTML = '<p class="tile-placeholder">Could not load contacts</p>';
+    }
+}
+
+function renderPeople(contacts) {
+    const el = document.getElementById('people-list');
+    if (!el) return;
+    if (!contacts || !contacts.length) {
+        el.innerHTML = '<p class="tile-placeholder">No contacts yet — click ＋ Add Contact</p>';
+        return;
+    }
+    el.innerHTML = contacts.map(c => {
+        const email = escJs(c.email || '');
+        const target = escJs(c.im || c.email || '');  // Teams chat/call target (IM address wins)
+        const phone = escJs(c.phone || '');
+        const initials = ((c.name || c.email || '?').trim()[0] || '?').toUpperCase();
+        const ext = c.external
+            ? `<span title="External contact" style="font-size:0.65rem;color:var(--text-muted);border:1px solid var(--text-muted);border-radius:4px;padding:0 4px;flex-shrink:0">ext</span>`
+            : '';
+        const phoneBtn = c.phone
+            ? `<button onclick="phoneContact('${phone}')" title="Call ${_escHtml(c.phone)}" class="sc-action"
+                style="background:none;border:none;cursor:pointer;font-size:0.95rem;flex-shrink:0;padding:2px 4px">📱</button>`
+            : '';
+        return `
+        <div class="mail-item" style="display:flex;align-items:center;gap:8px">
+            <span style="width:26px;height:26px;border-radius:50%;background:rgba(52,211,153,0.18);color:#34d399;display:inline-flex;align-items:center;justify-content:center;font-size:0.75rem;font-weight:600;flex-shrink:0">${_escHtml(initials)}</span>
+            <span style="flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.15">
+                <span class="truncate" style="font-size:0.85rem;display:flex;align-items:center;gap:6px">${_escHtml(c.name || c.email)}${ext}</span>
+                <span class="truncate" style="font-size:0.7rem;color:var(--text-muted)">${_escHtml(c.email)}</span>
+            </span>
+            <button onclick="callContact('${target}')" title="Call on Teams" class="sc-action"
+                style="background:none;border:none;cursor:pointer;font-size:0.95rem;flex-shrink:0;padding:2px 4px">📞</button>
+            <button onclick="chatContact('${target}')" title="Chat on Teams" class="sc-action"
+                style="background:none;border:none;cursor:pointer;font-size:0.95rem;flex-shrink:0;padding:2px 4px">💬</button>
+            ${phoneBtn}
+            <button onclick="emailContact('${email}')" title="Email in Outlook" class="sc-action"
+                style="background:none;border:none;cursor:pointer;font-size:0.95rem;flex-shrink:0;padding:2px 4px">✉️</button>
+            <button onclick="deleteContact('${escJs(c.id)}')" title="Remove contact" class="sc-action"
+                style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:0.8rem;flex-shrink:0;padding:2px 4px"
+                onmouseover="this.style.color='#f87171'" onmouseout="this.style.color='var(--text-muted)'">✕</button>
+        </div>`;
+    }).join('');
+}
+
+// target = a Teams IM/SIP address or an email; email = SMTP for mailto.
+function callContact(target) {
+    if (!target) return;
+    window.open(`https://teams.microsoft.com/l/call/0/0?users=${encodeURIComponent(target)}`, '_blank');
+}
+function chatContact(target) {
+    if (!target) return;
+    window.open(`https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(target)}`, '_blank');
+}
+function phoneContact(phone) {
+    if (!phone) return;
+    window.location.href = `tel:${phone.replace(/\s+/g, '')}`;
+}
+function emailContact(email) {
+    if (!email) return;
+    window.location.href = `mailto:${email}`;
+}
+
+function openAddContact() {
+    const n = document.getElementById('contact-name');
+    const e = document.getElementById('contact-email');
+    const p = document.getElementById('contact-phone');
+    const im = document.getElementById('contact-im');
+    const s = document.getElementById('contact-status');
+    const h = document.getElementById('contact-email-hint');
+    if (n) n.value = '';
+    if (e) e.value = '';
+    if (p) p.value = '';
+    if (im) im.value = '';
+    if (s) { s.textContent = ''; s.style.color = 'var(--text-muted)'; }
+    if (h) h.textContent = '';
+    const modal = document.getElementById('add-contact-modal');
+    if (modal) modal.classList.remove('hidden');
+    if (n) setTimeout(() => n.focus(), 50);
+}
+
+// Best-effort GAL lookup: fills the email field when an internal name/alias resolves.
+async function resolveContact() {
+    const nameEl = document.getElementById('contact-name');
+    const emailEl = document.getElementById('contact-email');
+    const status = document.getElementById('contact-status');
+    const query = (nameEl?.value || '').trim();
+    if (!query) { if (status) status.textContent = 'Enter a name or alias first'; return; }
+    if (status) { status.style.color = 'var(--text-muted)'; status.textContent = 'Looking up in the GAL…'; }
+    try {
+        const resp = await fetch('/api/people/resolve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query }),
+        });
+        const d = await resp.json();
+        if (d.found && d.email) {
+            if (emailEl) emailEl.value = d.email;
+            if (d.name && nameEl) nameEl.value = d.name;
+            if (status) { status.style.color = '#34d399'; status.textContent = `Found: ${d.email}`; }
+        } else if (d.ambiguous) {
+            if (status) { status.style.color = '#fbbf24'; status.textContent = 'Multiple matches — type a more specific name or paste the email.'; }
+        } else {
+            if (status) { status.style.color = 'var(--text-muted)'; status.textContent = 'Not found in the GAL — enter the email address manually (external contact).'; }
+        }
+    } catch (e) {
+        if (status) { status.style.color = '#f87171'; status.textContent = 'Lookup failed — enter the email manually.'; }
+    }
+}
+
+async function saveContact() {
+    const name = (document.getElementById('contact-name')?.value || '').trim();
+    const email = (document.getElementById('contact-email')?.value || '').trim();
+    const phone = (document.getElementById('contact-phone')?.value || '').trim();
+    const im = (document.getElementById('contact-im')?.value || '').trim();
+    const status = document.getElementById('contact-status');
+    if (!email || !email.includes('@')) {
+        if (status) { status.style.color = '#f87171'; status.textContent = 'A valid email address is required.'; }
+        return;
+    }
+    const external = !/@microsoft\.com$/i.test(email);
+    try {
+        const resp = await fetch('/api/people', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, email, external, phone, im }),
+        });
+        if (!resp.ok) {
+            const err = await resp.json().catch(() => ({}));
+            throw new Error(err.detail || `HTTP ${resp.status}`);
+        }
+        closeModal('add-contact-modal');
+        showToast('Contact added');
+        loadPeople();
+    } catch (e) {
+        if (status) { status.style.color = '#f87171'; status.textContent = String(e.message || e); }
+    }
+}
+
+async function deleteContact(id) {
+    if (!id) return;
+    try {
+        const resp = await fetch(`/api/people/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        window._people = (window._people || []).filter(c => c.id !== id);
+        renderPeople(window._people);
+        showToast('Contact removed');
+    } catch (e) {
+        showToast('Could not remove contact');
+    }
 }
 
 async function refreshFiles() {
