@@ -289,9 +289,24 @@ async def get_tomorrow_calendar() -> list[dict]:
     return await asyncio.to_thread(_get_calendar_items_sync, tomorrow, day_after)
 
 
-async def get_next_workday_calendar() -> tuple[str, list[dict]]:
-    """Get next business day's calendar. On Friday, returns Monday. Returns (day_name, appointments).
-    Excludes tentative/maybe meetings."""
+async def get_next_workday_calendar() -> tuple[str, datetime, list[dict], list[dict]]:
+    """Get next business day's calendar. On Friday, returns Monday.
+
+    Returns (day_name, next_day_date, appointments, oof_scan_items). Excludes
+    tentative/maybe meetings from ``appointments``. ``next_day_date`` (local
+    midnight of the next workday) is returned so callers can attribute
+    all-day/OOF blocks to the correct day.
+
+    ``oof_scan_items`` is a separate, unfiltered fetch over a window widened by
+    one day on the low end (``next_day - 1`` .. ``next_day + 1``). Outlook's
+    Restrict returns all-day events (including OOF/vacation blocks) in the query
+    window one day BEFORE their real displayed date — a timezone-normalization
+    quirk — so a genuine next-day OOF never appears in the next-day window; it
+    lands in the previous day's. Scanning the widened window captures the shifted
+    block; ``detect_oof_day(oof_scan_items, next_day_date)`` then attributes it to
+    the correct day via its midday-coverage test. Kept separate from
+    ``appointments`` so prep/conflict logic still sees only the next-day window.
+    """
     today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     current_weekday = today.weekday()  # 0=Mon, 4=Fri, 5=Sat, 6=Sun
     
@@ -314,9 +329,14 @@ async def get_next_workday_calendar() -> tuple[str, list[dict]]:
     # Response status: 0=None, 1=Organizer, 2=Tentative, 3=Accepted, 4=Declined
     confirmed_appointments = [appt for appt in appointments if appt.get("responseStatus", 0) != 2]
     
-    logger.info(f"[calendar] Next workday ({day_name}): {len(confirmed_appointments)} confirmed meetings ({len(appointments) - len(confirmed_appointments)} tentative excluded)")
+    # Separate widened scan for OOF detection (see docstring): the next-day all-day
+    # OOF block lands in the PREVIOUS day's Restrict window, so include next_day - 1.
+    oof_scan_start = next_day - timedelta(days=1)
+    oof_scan_items = await asyncio.to_thread(_get_calendar_items_sync, oof_scan_start, day_after_next)
     
-    return day_name, confirmed_appointments
+    logger.info(f"[calendar] Next workday ({day_name}): {len(confirmed_appointments)} confirmed meetings ({len(appointments) - len(confirmed_appointments)} tentative excluded); OOF scan window {len(oof_scan_items)} items")
+    
+    return day_name, next_day, confirmed_appointments, oof_scan_items
 
 
 def detect_conflicts(appointments: list[dict]) -> list[dict]:
@@ -357,26 +377,44 @@ def detect_conflicts(appointments: list[dict]) -> list[dict]:
 _OOF_BUSY_STATUS = 3
 
 
-def detect_oof_day(appointments: list[dict]) -> dict | None:
+def detect_oof_day(appointments: list[dict], target_date: datetime | None = None) -> dict | None:
     """Detect whether the user is marked Out-of-Office for a day.
 
     Looks for an appointment shown as Out of Office (busyStatus == 3) that is
     either an all-day event or spans most of the workday (>= 6 hours) — the
     typical shape of an OOF/vacation block. Returns a small descriptor of that
     block, or None if the user is not OOF that day.
+
+    When ``target_date`` (local midnight of the day being checked) is given, the
+    OOF block must actually cover that day's midday to count. This fixes an
+    off-by-one: Outlook's Restrict returns an all-day OOF block in the query
+    window one day BEFORE its real (displayed) date, so a Friday all-day OOF is
+    returned by the Thursday-window query while still carrying its correct Friday
+    start/end. Gating on midday coverage (start <= target_noon < end) attributes
+    the block to Friday and keeps Thursday clear. (Callers should feed this a
+    scan window widened to include the prior day — see get_next_workday_calendar
+    — so the shifted block is actually present to test.)
     """
+    target_noon = None
+    if target_date is not None:
+        target_noon = target_date.replace(hour=12, minute=0, second=0, microsecond=0)
     for a in appointments:
         if a.get("busyStatus") != _OOF_BUSY_STATUS:
             continue
-        if a.get("isAllDayEvent"):
-            return {"subject": a.get("subject") or "Out of Office", "allDay": True}
         try:
             start = datetime.fromisoformat(a["start"])
             end = datetime.fromisoformat(a["end"])
+        except Exception:
+            start = end = None
+        # Attribute the block to the day whose midday it actually covers.
+        if target_noon is not None and start is not None and end is not None:
+            if not (start <= target_noon < end):
+                continue
+        if a.get("isAllDayEvent"):
+            return {"subject": a.get("subject") or "Out of Office", "allDay": True}
+        if start is not None and end is not None:
             if (end - start) >= timedelta(hours=6):
                 return {"subject": a.get("subject") or "Out of Office", "allDay": False}
-        except Exception:
-            continue
     return None
 
 

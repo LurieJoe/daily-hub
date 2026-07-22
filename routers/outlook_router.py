@@ -281,7 +281,7 @@ async def get_today_summary(force_prep: bool = False):
         _t0 = _time.perf_counter()
         (
             todays_meetings,
-            (next_workday_name, next_workday_meetings),
+            (next_workday_name, next_workday_date, next_workday_meetings, next_workday_oof_scan),
             recent_emails,
             sent_awaiting_reply,
             flagged_emails,
@@ -304,7 +304,7 @@ async def get_today_summary(force_prep: bool = False):
         # by default — there's nothing to prep on a day off — but still surface
         # the OOF so the tile can offer a "Prep anyway" action (force_prep=True)
         # for cases where the OOF is a customer meeting or conference.
-        oof = detect_oof_day(next_workday_meetings)
+        oof = detect_oof_day(next_workday_oof_scan, next_workday_date)
         real_next_workday_meetings = prep_candidates(next_workday_meetings)
         skip_prep = bool(oof) and not force_prep
 
