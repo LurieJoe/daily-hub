@@ -52,6 +52,7 @@ Desktop.ini
 meeting_links.json
 people.json
 groups.json
+people_resolve_cache.json
 
 # Stray snapshot from CRM triage skill (not part of Daily Hub)
 crm_snapshot.md

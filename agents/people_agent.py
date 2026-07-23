@@ -15,6 +15,7 @@ uses for recipients). We deliberately avoid AddressEntry.GetExchangeUser()/
 
 import json
 import logging
+import threading
 import time
 from pathlib import Path
 
@@ -30,6 +31,80 @@ logger = logging.getLogger("daily-hub")
 _ROOT = Path(__file__).parent.parent
 _PEOPLE_FILE = _ROOT / "people.json"
 _GROUPS_FILE = _ROOT / "groups.json"
+_RESOLVE_CACHE_FILE = _ROOT / "people_resolve_cache.json"
+
+# Persistent GAL-resolution cache. Resolving a typed name against the directory
+# via CreateRecipient().Resolve() trips Outlook's Object Model Guard on this
+# managed device (the "access email address information" prompt). We can't avoid
+# the prompt on a genuine directory lookup, but we only ever need it ONCE per
+# person: the resolved {name,email} is cached to disk here and served from memory
+# on every subsequent search, so previously-looked-up people never re-prompt.
+# Only successful resolves are cached (negative results aren't, so someone who
+# couldn't be resolved yet can still resolve later).
+_resolve_cache: dict[str, dict] | None = None
+_resolve_cache_lock = threading.Lock()
+
+
+def _load_resolve_cache() -> dict[str, dict]:
+    global _resolve_cache
+    if _resolve_cache is not None:
+        return _resolve_cache
+    data: dict[str, dict] = {}
+    if _RESOLVE_CACHE_FILE.exists():
+        try:
+            raw = json.loads(_RESOLVE_CACHE_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                data = {
+                    str(k): v for k, v in raw.items()
+                    if isinstance(v, dict) and v.get("email")
+                }
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[people] failed to read resolve cache: %s", e)
+    _resolve_cache = data
+    return _resolve_cache
+
+
+def _cache_key(text: str) -> str:
+    return (text or "").strip().lower()
+
+
+def _resolve_cache_get(query: str) -> dict | None:
+    """Return a cached {name, email} for a query token, or None (no COM/guard)."""
+    key = _cache_key(query)
+    if not key:
+        return None
+    hit = _load_resolve_cache().get(key)
+    if hit and hit.get("email"):
+        return {"name": hit.get("name") or _name_from_smtp(hit["email"]),
+                "email": hit["email"]}
+    return None
+
+
+def _resolve_cache_put(query: str, entry: dict) -> None:
+    """Persist a successful resolve under the query, the email, its alias and name."""
+    email = (entry.get("email") or "").strip()
+    if not email or "@" not in email:
+        return
+    name = (entry.get("name") or "").strip() or _name_from_smtp(email)
+    cache = _load_resolve_cache()
+    keys = {
+        _cache_key(query),
+        _cache_key(email),
+        _cache_key(email.split("@", 1)[0]),
+        _cache_key(name),
+    }
+    with _resolve_cache_lock:
+        changed = False
+        for k in keys:
+            if k and cache.get(k, {}).get("email") != email:
+                cache[k] = {"name": name, "email": email}
+                changed = True
+        if changed:
+            try:
+                _RESOLVE_CACHE_FILE.write_text(
+                    json.dumps(cache, indent=2), encoding="utf-8")
+            except Exception as e:  # noqa: BLE001
+                logger.warning("[people] failed to write resolve cache: %s", e)
 
 
 def _load() -> list[dict]:
@@ -249,6 +324,13 @@ def resolve_gal(query: str) -> dict:
     if not query:
         return {"found": False, "name": "", "email": "", "ambiguous": False}
 
+    # Serve previously-resolved people from the persistent cache — no COM call,
+    # so no Object Model Guard prompt for anyone already looked up once.
+    cached = _resolve_cache_get(query)
+    if cached:
+        return {"found": True, "name": cached["name"], "email": cached["email"],
+                "ambiguous": False}
+
     with _com_apartment():
         ns = _get_outlook()
         try:
@@ -273,6 +355,8 @@ def resolve_gal(query: str) -> dict:
         email = _recipient_smtp(recipient)
         # Recipient.Name is guarded; derive a friendly name from the SMTP local part.
         name = _name_from_smtp(email) if email else query
+        if email:
+            _resolve_cache_put(query, {"name": name or query, "email": email})
         return {
             "found": bool(email),
             "name": name or query,
@@ -282,7 +366,15 @@ def resolve_gal(query: str) -> dict:
 
 
 def _resolve_one(ns, query: str) -> dict | None:
-    """Exact-resolve a single name/alias in an already-open namespace -> {name,email} or None."""
+    """Exact-resolve a single name/alias in an already-open namespace -> {name,email} or None.
+
+    Checks the persistent resolve cache first (no COM, no guard prompt); only
+    falls through to a directory Resolve() — which trips the OOM guard — for
+    names never successfully resolved before, then caches the result.
+    """
+    cached = _resolve_cache_get(query)
+    if cached:
+        return cached
     try:
         recipient = ns.CreateRecipient(query)
         recipient.Resolve()
@@ -293,7 +385,9 @@ def _resolve_one(ns, query: str) -> dict | None:
     email = _recipient_smtp(recipient)
     if not email or "@" not in email:
         return None
-    return {"name": _name_from_smtp(email) or query, "email": email}
+    result = {"name": _name_from_smtp(email) or query, "email": email}
+    _resolve_cache_put(query, result)
+    return result
 
 
 def _search_outlook_contacts(ns, q: str, limit: int = 20) -> list[dict]:
