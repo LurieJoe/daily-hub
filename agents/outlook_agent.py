@@ -85,25 +85,35 @@ _PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001F"
 _current_user_upn_cache: str | None = None
 
 
-def _sender_smtp(msg, default: str = "unknown", allow_representing: bool = True) -> str:
+def _sender_smtp(msg, default: str = "unknown", allow_representing: bool = False) -> str:
     """Sender SMTP address without tripping the OOM address-information guard.
 
-    PR_SENDER_SMTP (0x5D01001F) is whitelisted and safe. PR_SENT_REPRESENTING_SMTP
-    (0x5D02001F) is guarded on meeting items (it resolves the organizer), so callers
-    handling meeting requests/responses must pass allow_representing=False.
+    Only PR_SENDER_SMTP (0x5D01001F) is read — it is whitelisted and never
+    prompts. PR_SENT_REPRESENTING_SMTP (0x5D02001F) is deliberately NOT read:
+    it is on the Object Model Guard's protected address-info list and pops the
+    "A program is trying to access email address information" modal on this
+    managed device. Because the dashboard reads senders on always-on paths
+    (60s inbox poll + the Outlook tile's periodic refresh), reading it fell
+    through to the guarded proptag whenever PR_SENDER_SMTP was empty and blocked
+    a COM worker thread on the modal — the recurring "on its own" prompt.
+
+    When PR_SENDER_SMTP is empty we return ``default``; callers still surface
+    the human-readable ``SenderName`` separately, so display is unaffected.
+
+    ``allow_representing`` is retained for call-site compatibility but is a
+    no-op: the representing proptag is never read regardless of its value.
     """
+    _ = allow_representing  # intentionally unused; representing SMTP is guarded
     try:
         pa = msg.PropertyAccessor
     except Exception:
         return default
-    tags = (_PR_SENDER_SMTP, _PR_SENT_REPRESENTING_SMTP) if allow_representing else (_PR_SENDER_SMTP,)
-    for tag in tags:
-        try:
-            val = pa.GetProperty(tag)
-        except Exception:
-            continue
-        if val and "@" in str(val):
-            return str(val)
+    try:
+        val = pa.GetProperty(_PR_SENDER_SMTP)
+    except Exception:
+        return default
+    if val and "@" in str(val):
+        return str(val)
     return default
 
 
