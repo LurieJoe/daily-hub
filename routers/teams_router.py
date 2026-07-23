@@ -946,7 +946,12 @@ async def _build_contacts(raw_chats: list[dict] | None = None) -> list[dict]:
 
 
 def _get_current_user_hints() -> tuple[str, str]:
-    """Get current user's alias and display name from environment."""
+    """Get current user's alias and display name (guard-safe).
+
+    Alias comes from %USERNAME%; the display name comes from
+    outlook_agent.get_current_user_name(), which avoids the Outlook Object
+    Model Guard address prompt. Result is cached on first success.
+    """
     username = os.environ.get("USERNAME", "").lower()
     cached = getattr(_get_current_user_hints, "_display_name", "")
     # Try to get display name from Outlook COM. Only cache a successful, non-empty
@@ -954,14 +959,14 @@ def _get_current_user_hints() -> tuple[str, str]:
     # would poison the cache for the whole process lifetime and permanently break
     # self-detection, making 1:1 chats show my own name as the title.
     if not cached:
+        # Guard-safe: ns.CurrentUser.Name trips Outlook's Object Model Guard
+        # ("A program is trying to access email address information") on this
+        # managed device. outlook_agent.get_current_user_name() derives the
+        # display name from DefaultStore.DisplayName / the Windows identity,
+        # which the guard does NOT prompt on. (See outlook_agent.py:198-201.)
         try:
-            import pythoncom, win32com.client
-            pythoncom.CoInitialize()
-            try:
-                ns = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
-                cached = getattr(ns.CurrentUser, "Name", "").lower()
-            finally:
-                pythoncom.CoUninitialize()
+            from agents.outlook_agent import get_current_user_name
+            cached = (get_current_user_name() or "").lower()
         except Exception:
             cached = ""
         if cached:
