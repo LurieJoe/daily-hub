@@ -81,6 +81,11 @@ def _com_serialized(fn):
 _PR_SENDER_SMTP = "http://schemas.microsoft.com/mapi/proptag/0x5D01001F"
 _PR_SENT_REPRESENTING_SMTP = "http://schemas.microsoft.com/mapi/proptag/0x5D02001F"
 _PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001F"
+# PR_DISPLAY_TO — semicolon-separated display names of the To recipients, read as
+# a plain string proptag off the MESSAGE. Unlike enumerating msg.Recipients (which
+# trips the OOM address-info guard on this managed device), this message-level
+# string property is not guarded, so it is safe on always-on refresh paths.
+_PR_DISPLAY_TO = "http://schemas.microsoft.com/mapi/proptag/0x0E04001F"
 
 _current_user_upn_cache: str | None = None
 
@@ -145,6 +150,30 @@ def _recipient_entry(recipient) -> dict:
     """Recipient {emailAddress:{address,name}} using only the whitelisted SMTP proptag."""
     addr = _recipient_smtp(recipient)
     return {"emailAddress": {"address": addr, "name": _name_from_smtp(addr)}}
+
+
+def _sent_to_display_entries(msg) -> list[dict]:
+    """To-recipients as display-name entries via the non-guarded PR_DISPLAY_TO
+    message proptag.
+
+    Avoids enumerating ``msg.Recipients``, which trips the OOM address-info guard
+    on this managed device — the recurring "A program is trying to access e-mail
+    address information" prompt that fired on its own whenever the /today refresh
+    ran its Sent-Awaiting-Reply scan. The Today tile only shows each item's
+    subject, so display names alone are sufficient (address left blank).
+    """
+    try:
+        raw = msg.PropertyAccessor.GetProperty(_PR_DISPLAY_TO)
+    except Exception:
+        return []
+    if not raw:
+        return []
+    out = []
+    for name in str(raw).split(";"):
+        name = name.strip()
+        if name:
+            out.append({"emailAddress": {"address": "", "name": name}})
+    return out
 
 
 def _current_user_upn() -> str:
@@ -1154,10 +1183,7 @@ def _get_sent_awaiting_reply_sync() -> list[dict]:
                 results.append({
                     "id": msg.EntryID,
                     "subject": msg.Subject or "(no subject)",
-                    "to": [
-                        _recipient_entry(r)
-                        for r in msg.Recipients
-                    ],
+                    "to": _sent_to_display_entries(msg),  # PR_DISPLAY_TO — avoids the guarded Recipients enumeration
                     "sentDateTime": _com_date_to_iso(sent_date),
                 })
             except Exception:
