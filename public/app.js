@@ -120,6 +120,12 @@ function toast(message) {
   window._toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
 }
 
+function applyPrivacyMode(enabled) {
+  document.body.classList.toggle("privacy-mode", enabled);
+  localStorage.setItem("daily-hub-privacy-mode", enabled ? "1" : "0");
+  $("#privacy-toggle").textContent = enabled ? "Privacy On" : "Privacy Mode";
+}
+
 function applyTheme(theme) {
   const resolved = theme === "system"
     ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
@@ -1092,7 +1098,44 @@ async function saveSettings() {
 function switchView(view) {
   $("#dashboard-view").classList.toggle("hidden", view !== "dashboard");
   $("#skills-view").classList.toggle("hidden", view !== "skills");
+  $("#trust-view").classList.toggle("hidden", view !== "trust");
   localStorage.setItem("daily-hub-view", view);
+  if (view === "trust") loadTrustInventory();
+}
+
+async function loadTrustInventory() {
+  const data = await api("/api/trust/inventory");
+  $("#trust-surfaces").innerHTML = data.dataSurfaces.map(surface => `
+    <article class="item">
+      <div class="item-title"><span>${escapeHtml(surface.area)}</span><span class="time">${escapeHtml(surface.risk)}</span></div>
+      <div class="item-preview">${escapeHtml(surface.data)}</div>
+      <div class="item-subtitle">${escapeHtml(surface.storage)}</div>
+    </article>
+  `).join("");
+  $("#trust-files").innerHTML = data.localFiles.map(file => `
+    <article class="item">
+      <div class="item-title"><span>${escapeHtml(file.label)}</span><span class="time">${file.exists ? `${file.count} items` : "not present"}</span></div>
+      <div class="item-preview">${escapeHtml(file.sensitivity)}</div>
+      <div class="item-subtitle">${escapeHtml(file.source)} · ${file.sizeBytes || 0} bytes</div>
+    </article>
+  `).join("");
+}
+
+async function exportTrustData() {
+  const data = await api("/api/trust/export");
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `daily-hub-local-data-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+async function clearTrustData(target) {
+  if (!confirm(`Clear ${target}? This only affects local Daily Hub data.`)) return;
+  await api("/api/trust/clear", { method: "POST", body: JSON.stringify({ target }) });
+  toast("Local data cleared.");
+  await Promise.allSettled([loadTrustInventory(), loadAll()]);
 }
 
 async function launchSkill(skillName, card) {
@@ -1136,6 +1179,9 @@ function connectEvents() {
 
 function bindEvents() {
   $("#refresh-all").addEventListener("click", loadAll);
+  $("#privacy-toggle").addEventListener("click", () => applyPrivacyMode(localStorage.getItem("daily-hub-privacy-mode") !== "1"));
+  $("#trust-refresh").addEventListener("click", loadTrustInventory);
+  $("#trust-export").addEventListener("click", exportTrustData);
   $("#dashboard-reset").addEventListener("click", () => {
     if (!confirm("Reset Dashboard tile positions and sizes? Skills layout will not change.")) return;
     localStorage.removeItem("daily-hub-dashboard-freeform-layout");
@@ -1321,6 +1367,9 @@ function bindEvents() {
       applyTheme(themeChoice);
       $("#theme-menu").classList.add("hidden");
     }
+
+    const clearTrust = event.target.closest("[data-clear-trust]")?.dataset.clearTrust;
+    if (clearTrust) clearTrustData(clearTrust);
 
   });
 
@@ -1639,5 +1688,6 @@ bindEvents();
 connectEvents();
 loadAddedSkills();
 applyTheme(localStorage.getItem("daily-hub-theme") || "system");
+applyPrivacyMode(localStorage.getItem("daily-hub-privacy-mode") === "1");
 switchView(localStorage.getItem("daily-hub-view") || "dashboard");
 loadAll();

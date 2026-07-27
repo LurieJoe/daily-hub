@@ -17,6 +17,16 @@ const TASKS_PATH = path.join(DATA_DIR, "tasks.json");
 const CHANNELS_PATH = path.join(DATA_DIR, "followed-channels.json");
 const TEAMS_PREFS_PATH = path.join(DATA_DIR, "teams-prefs.json");
 const EMAIL_FEEDBACK_PATH = path.join(DATA_DIR, "email-feedback.json");
+const TRUST_DATA_FILES = [
+  { key: "people", file: PEOPLE_PATH, label: "People contacts", sensitivity: "EUPII", source: "Local data/people.json" },
+  { key: "shortcuts", file: SHORTCUTS_PATH, label: "Shortcuts", sensitivity: "May include URLs/file paths", source: "Local data/shortcuts.json" },
+  { key: "notes", file: NOTES_PATH, label: "Scratchpad notes", sensitivity: "User-entered notes", source: "Local data/notes.json" },
+  { key: "tasks", file: TASKS_PATH, label: "Tasks", sensitivity: "User-entered tasks", source: "Local data/tasks.json" },
+  { key: "followedChannels", file: CHANNELS_PATH, label: "Followed Teams channels", sensitivity: "Team/channel identifiers", source: "Local data/followed-channels.json" },
+  { key: "teamsPrefs", file: TEAMS_PREFS_PATH, label: "Teams preferences", sensitivity: "Pinned chat identifiers", source: "Local data/teams-prefs.json" },
+  { key: "filePrefs", file: FILE_PREFS_PATH, label: "Recent Files preferences", sensitivity: "Hidden/pinned file paths or URLs", source: "Local data/file-prefs.json" },
+  { key: "emailFeedback", file: EMAIL_FEEDBACK_PATH, label: "AI email feedback", sensitivity: "Email subjects and correction reasons", source: "Local data/email-feedback.json" }
+];
 const WORKIQ = path.join(os.homedir(), ".scout", "bin", "workiq.cmd");
 const AGENCY_URL = "http://127.0.0.1:9100/";
 const WORKIQ_RUNNER = "C:\\Program Files (x86)\\Microsoft Scout\\node-runner.exe";
@@ -47,6 +57,41 @@ async function readJsonFile(file, fallback) {
   } catch {
     return fallback;
   }
+}
+
+async function fileSummary(entry) {
+  try {
+    const stat = await fsp.stat(entry.file);
+    const rows = await readJsonFile(entry.file, []);
+    return {
+      ...entry,
+      exists: true,
+      sizeBytes: stat.size,
+      count: Array.isArray(rows) ? rows.length : Object.keys(rows || {}).length
+    };
+  } catch {
+    return { ...entry, exists: false, sizeBytes: 0, count: 0 };
+  }
+}
+
+async function trustInventory() {
+  const localFiles = await Promise.all(TRUST_DATA_FILES.map(fileSummary));
+  return {
+    summary: "Daily Hub is local-first but intentionally displays Microsoft 365 work data. Treat Outlook, Teams, People, Recent Files, Today, and AI feedback as sensitive.",
+    dataSurfaces: [
+      { area: "Outlook", data: "Subjects, senders, previews, bodies on open, meeting requests", storage: "Fetched live; AI feedback may store subject/reason locally", risk: "EUPII and business-sensitive content" },
+      { area: "Teams", data: "Chat/channel names, senders, message text, followed channels", storage: "Fetched live; followed channel and pinned chat IDs stored locally", risk: "EUPII and business-sensitive content" },
+      { area: "People", data: "Names and email addresses", storage: "data/people.json", risk: "EUPII" },
+      { area: "Recent Files", data: "File names, local paths, shared document URLs", storage: "Pinned/hidden preferences stored locally", risk: "Business-sensitive metadata" },
+      { area: "Today", data: "Calendar titles, OOF/vacation entries, meeting times, local tasks", storage: "Tasks stored locally; calendar fetched live", risk: "Schedule/location/availability sensitivity" },
+      { area: "AI", data: "Prompts may include email/chat/thread/meeting context", storage: "Email teaching feedback stored locally", risk: "Sensitive content in prompts" }
+    ],
+    localFiles,
+    gitProtection: {
+      ignored: [".env", ".token_cache.json", ".teams_token_cache.json", "data/*", "*.log"],
+      note: "Runtime data and tokens should stay local and out of Git."
+    }
+  };
 }
 
 function shortcutIcon(target) {
@@ -166,6 +211,21 @@ function merge(base, override) {
 }
 
 let config = loadConfig();
+
+function startupTrustGuard() {
+  const risky = [".env", ".token_cache.json", ".teams_token_cache.json", ".teams_app_id.json"];
+  const present = risky.filter(name => fs.existsSync(path.join(ROOT, name)));
+  if (present.length) {
+    console.warn(`[trust] Local-only sensitive files present and must not be committed: ${present.join(", ")}`);
+  }
+  const gitignore = path.join(ROOT, ".gitignore");
+  if (fs.existsSync(gitignore)) {
+    const text = fs.readFileSync(gitignore, "utf8");
+    for (const required of [".env", "data/*", "*.log", ".token_cache.json"]) {
+      if (!text.includes(required)) console.warn(`[trust] .gitignore missing recommended pattern: ${required}`);
+    }
+  }
+}
 
 function sendJson(res, status, value) {
   const body = JSON.stringify(value);
@@ -1511,6 +1571,34 @@ async function routeApi(req, res, url) {
     return;
   }
 
+  if (req.method === "GET" && url.pathname === "/api/trust/inventory") {
+    sendJson(res, 200, await trustInventory());
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/trust/export") {
+    const inventory = await trustInventory();
+    const data = {};
+    for (const entry of TRUST_DATA_FILES) data[entry.key] = await readJsonFile(entry.file, []);
+    sendJson(res, 200, { exportedAt: new Date().toISOString(), inventory, data });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/trust/clear") {
+    const body = await readBody(req);
+    const target = String(body.target || "");
+    if (target === "cache") {
+      for (const key of Object.keys(state.cache)) state.cache[key] = { data: Array.isArray(state.cache[key].data) ? [] : {}, error: null, updatedAt: null, fingerprint: "" };
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    const entry = TRUST_DATA_FILES.find(item => item.key === target);
+    if (!entry) return sendJson(res, 400, { error: "Unknown clear target" });
+    await writeJsonFile(entry.file, []);
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
   if (req.method === "GET" && url.pathname === "/api/today") {
     await refreshCache("today", fetchTodaySummary);
     sendJson(res, 200, state.cache.today);
@@ -1992,6 +2080,7 @@ const server = http.createServer(async (req, res) => {
 
 fsp.mkdir(DATA_DIR, { recursive: true })
   .then(() => {
+    startupTrustGuard();
     startPolling();
     server.listen(config.port, config.host, () => {
       console.log(`Daily Hub running at http://${config.host}:${config.port}`);
