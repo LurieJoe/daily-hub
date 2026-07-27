@@ -1,0 +1,14 @@
+{
+  "name": "daily-hub",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Local Daily Hub for Outlook, Teams, files, skills, and AI-assisted replies.",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

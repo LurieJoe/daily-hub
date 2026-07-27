@@ -1,0 +1,1774 @@
+const http = require("http");
+const fs = require("fs");
+const fsp = require("fs/promises");
+const path = require("path");
+const os = require("os");
+const { execFile, spawn } = require("child_process");
+
+const ROOT = __dirname;
+const PUBLIC_DIR = path.join(ROOT, "public");
+const DATA_DIR = path.join(ROOT, "data");
+const CONFIG_PATH = path.join(ROOT, "config.json");
+const FILE_PREFS_PATH = path.join(DATA_DIR, "file-prefs.json");
+const SHORTCUTS_PATH = path.join(DATA_DIR, "shortcuts.json");
+const NOTES_PATH = path.join(DATA_DIR, "notes.json");
+const PEOPLE_PATH = path.join(DATA_DIR, "people.json");
+const TASKS_PATH = path.join(DATA_DIR, "tasks.json");
+const CHANNELS_PATH = path.join(DATA_DIR, "followed-channels.json");
+const TEAMS_PREFS_PATH = path.join(DATA_DIR, "teams-prefs.json");
+const EMAIL_FEEDBACK_PATH = path.join(DATA_DIR, "email-feedback.json");
+const WORKIQ = path.join(os.homedir(), ".scout", "bin", "workiq.cmd");
+const AGENCY_URL = "http://127.0.0.1:9100/";
+const WORKIQ_RUNNER = "C:\\Program Files (x86)\\Microsoft Scout\\node-runner.exe";
+const WORKIQ_NODE = "C:\\Program Files (x86)\\Microsoft Scout\\resources\\node\\node.exe";
+const WORKIQ_WRAPPER = path.join(os.homedir(), ".scout", "bin", "workiq-wrapper.cjs");
+const WORKIQ_EXE = "C:\\Program Files (x86)\\Microsoft Scout\\resources\\app.asar.unpacked\\node_modules\\@microsoft\\workiq\\bin\\win-arm64\\workiq.exe";
+const DEFAULT_CONFIG = {
+  host: "127.0.0.1",
+  port: 5050,
+  polling: {
+    outlookMs: 60_000,
+    teamsMs: 60_000,
+    todayMs: 300_000,
+    peopleMs: 300_000,
+    filesMs: 300_000,
+    skillsMs: 300_000
+  },
+  automation: {
+    outlook: "suggest",
+    teams: "suggest",
+    allowAutoSend: false
+  }
+};
+
+async function readJsonFile(file, fallback) {
+  try {
+    return JSON.parse(await fsp.readFile(file, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
+
+function shortcutIcon(target) {
+  const value = String(target || "").toLowerCase();
+  if (/^https?:\/\//.test(value)) return "🔗";
+  const ext = path.extname(value);
+  if (ext === ".exe" || ext === ".lnk" || ext === ".cmd" || ext === ".bat") return "🚀";
+  if (ext === ".doc" || ext === ".docx") return "📝";
+  if (ext === ".xls" || ext === ".xlsx" || ext === ".xlsm") return "📊";
+  if (ext === ".ppt" || ext === ".pptx") return "📽️";
+  return "📁";
+}
+
+async function resolveShortcutTarget(target) {
+  const value = String(target || "").trim();
+  if (!value || /^https?:\/\//i.test(value) || /^[a-zA-Z]:\\/.test(value)) return value;
+  return new Promise(resolve => {
+    const child = spawn("where.exe", [value], { windowsHide: true });
+    let stdout = "";
+    child.stdout.on("data", chunk => { stdout += chunk; });
+    child.on("exit", code => {
+      const found = stdout.split(/\r?\n/).map(line => line.trim()).find(Boolean);
+      resolve(code === 0 && found ? found : value);
+    });
+    child.on("error", () => resolve(value));
+  });
+}
+
+async function shortcutIconData(target) {
+  const value = String(target || "");
+  if (!/^[a-zA-Z]:\\/.test(value)) return "";
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    "Add-Type -AssemblyName System.Drawing | Out-Null",
+    "$path=$env:DAILY_HUB_ICON_PATH",
+    "if ($path -like '*.lnk') { $sh=New-Object -ComObject WScript.Shell; $target=$sh.CreateShortcut($path).TargetPath; if ($target) { $path=$target } }",
+    "$ico=[System.Drawing.Icon]::ExtractAssociatedIcon($path)",
+    "$bmp=$ico.ToBitmap()",
+    "$ms=New-Object System.IO.MemoryStream",
+    "$bmp.Save($ms,[System.Drawing.Imaging.ImageFormat]::Png)",
+    "[Console]::Out.Write([Convert]::ToBase64String($ms.ToArray()))"
+  ].join("; ");
+  return new Promise(resolve => {
+    const child = spawn("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", script], {
+      env: { ...process.env, DAILY_HUB_ICON_PATH: value },
+      windowsHide: true
+    });
+    let stdout = "";
+    child.stdout.on("data", chunk => { stdout += chunk; });
+    child.on("exit", code => resolve(code === 0 && stdout.trim() ? `data:image/png;base64,${stdout.trim()}` : ""));
+    child.on("error", () => resolve(""));
+  });
+}
+
+async function writeJsonFile(file, value) {
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  await fsp.writeFile(file, JSON.stringify(value, null, 2));
+}
+
+async function getFilePrefs() {
+  const prefs = await readJsonFile(FILE_PREFS_PATH, { hidden: [], pinned: [] });
+  return {
+    hidden: Array.isArray(prefs.hidden) ? prefs.hidden : [],
+    pinned: Array.isArray(prefs.pinned) ? prefs.pinned : []
+  };
+}
+
+function findCopilotExe() {
+  const localAppData = process.env.LOCALAPPDATA || "";
+  const winget = path.join(localAppData, "Microsoft", "WinGet", "Packages");
+  try {
+    const packages = fs.readdirSync(winget)
+      .filter(name => name.startsWith("GitHub.Copilot_"))
+      .sort();
+    for (const name of packages) {
+      const candidate = path.join(winget, name, "copilot.exe");
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  } catch {
+    // fall through to PATH lookup
+  }
+  return "copilot.exe";
+}
+
+const COPILOT_EXE = findCopilotExe();
+
+const state = {
+  clients: new Set(),
+  cache: {
+    outlook: { data: [], error: null, updatedAt: null, fingerprint: "" },
+    teams: { data: [], error: null, updatedAt: null, fingerprint: "" },
+    today: { data: {}, error: null, updatedAt: null, fingerprint: "" },
+    people: { data: [], error: null, updatedAt: null, fingerprint: "" },
+    files: { data: [], error: null, updatedAt: null, fingerprint: "" },
+    skills: { data: [], error: null, updatedAt: null, fingerprint: "" }
+  },
+  timers: []
+};
+
+function loadConfig() {
+  try {
+    const config = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
+    return merge(DEFAULT_CONFIG, config);
+  } catch {
+    return DEFAULT_CONFIG;
+  }
+}
+
+function merge(base, override) {
+  const out = { ...base };
+  for (const [key, value] of Object.entries(override || {})) {
+    out[key] = value && typeof value === "object" && !Array.isArray(value)
+      ? merge(base[key] || {}, value)
+      : value;
+  }
+  return out;
+}
+
+let config = loadConfig();
+
+function sendJson(res, status, value) {
+  const body = JSON.stringify(value);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store"
+  });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    req.on("data", chunk => {
+      body += chunk;
+      if (body.length > 2_000_000) reject(new Error("Request body too large"));
+    });
+    req.on("end", () => {
+      if (!body) return resolve({});
+      try {
+        resolve(JSON.parse(body));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function extractJson(text) {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end < start) {
+    throw new Error(text.trim() || "WorkIQ returned no JSON");
+  }
+  return JSON.parse(text.slice(start, end + 1));
+}
+
+function workiq(args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const directArgs = fs.existsSync(WORKIQ_RUNNER) && fs.existsSync(WORKIQ_NODE) && fs.existsSync(WORKIQ_WRAPPER) && fs.existsSync(WORKIQ_EXE)
+      ? [WORKIQ_NODE, WORKIQ_WRAPPER, WORKIQ_EXE, ...args]
+      : null;
+    const command = directArgs ? WORKIQ_RUNNER : process.env.COMSPEC || "cmd.exe";
+    const commandArgs = directArgs || ["/d", "/c", `call ${WORKIQ} ${args.map(cmdQuote).join(" ")}`];
+    execFile(command, commandArgs, {
+      windowsHide: true,
+      timeout: options.timeout || 60_000,
+      maxBuffer: options.maxBuffer || 8 * 1024 * 1024
+    }, (error, stdout, stderr) => {
+      if (error) {
+        const detail = (stderr || stdout || error.message).trim();
+        reject(new Error(detail));
+        return;
+      }
+      resolve(stdout);
+    });
+  });
+}
+
+function cmdQuote(value) {
+  return `"${String(value).replaceAll('"', '""')}"`;
+}
+
+function cleanAiText(value) {
+  return String(value || "")
+    .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/^["'“”]+|["'“”]+$/g, "")
+    .trim();
+}
+
+function rewriteFallback(text) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) return "";
+  return trimmed
+    .replace(/\bhey\s+([a-z])/i, (_, first) => `Hey ${first.toUpperCase()}`)
+    .replace(/\bjoe\b/i, "Joe")
+    .replace(/\s+/g, " ")
+    .replace(/\?*$/, "?");
+}
+
+function polishCasualGreeting(text) {
+  return String(text || "").replace(/^(Hey|Hi|Hello)\s+([A-Z][A-Za-z]+)\s+(?=(how|hope|just|wanted|checking)\b)/, "$1 $2, ");
+}
+
+function looksLikeRewriteFailure(text) {
+  return /please paste|send me the|provide the|i'?ll rewrite|i can rewrite/i.test(text);
+}
+
+async function workiqJson(args, options) {
+  return extractJson(await workiq(args, options));
+}
+
+function graphId(id) {
+  return encodeURIComponent(id);
+}
+
+function normalizeMessage(message) {
+  const from = message.from?.emailAddress || {};
+  return {
+    id: message.id,
+    subject: message.subject || "(no subject)",
+    from: {
+      name: from.name || from.address || "Unknown",
+      address: from.address || ""
+    },
+    receivedDateTime: message.receivedDateTime,
+    preview: message.bodyPreview || "",
+    isRead: Boolean(message.isRead),
+    importance: message.importance || "normal",
+    conversationId: message.conversationId || "",
+    webLink: message.webLink || ""
+  };
+}
+
+async function fetchOutlook() {
+  const select = "id,subject,from,receivedDateTime,bodyPreview,isRead,importance,conversationId,webLink";
+  const data = await workiqJson([
+    "fetch",
+    "--urls",
+    `/me/mailFolders/inbox/messages?$top=25&$orderby=receivedDateTime desc&$select=${select}`
+  ]);
+  return (data.value || []).map(normalizeMessage);
+}
+
+async function getEmailFeedback() {
+  const rows = await readJsonFile(EMAIL_FEEDBACK_PATH, []);
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function saveEmailFeedback(rows) {
+  await writeJsonFile(EMAIL_FEEDBACK_PATH, rows.slice(0, 200));
+}
+
+function fallbackEmailSuggestion(message) {
+  const text = `${message.from?.name || ""} ${message.subject || ""} ${message.preview || ""}`.toLowerCase();
+  if (/unsubscribe|newsletter|digest|promotion|sale|discount|receipt|notification|no[- ]?reply|noreply/.test(text)) {
+    return { action: "Delete", confidence: "medium", reason: "Looks like a notification, promotion, or low-action message." };
+  }
+  if (/\?|can you|please|review|approve|need|action|required|follow up|respond/.test(text)) {
+    return { action: "Action", confidence: "medium", reason: "Looks like it may need a response or follow-up." };
+  }
+  if (/invoice|expense|travel|receipt|amex|american express/.test(text)) {
+    return { action: "Move", confidence: "medium", reason: "Looks like a finance/receipt message that may belong in a folder." };
+  }
+  return { action: "Read", confidence: "low", reason: "No strong signal; read or archive after review." };
+}
+
+async function suggestEmailActions(messages) {
+  const feedback = await getEmailFeedback();
+  const compact = messages.slice(0, 25).map(message => ({
+    id: message.id,
+    from: message.from?.name || message.from?.address || "",
+    subject: message.subject,
+    preview: message.preview
+  }));
+  const prompt = [
+    "Recommend one action for each email.",
+    "Allowed actions: Delete, Action, Move, Read.",
+    "Return only JSON: {\"suggestions\":{\"<id>\":{\"action\":\"Delete|Action|Move|Read\",\"confidence\":\"low|medium|high\",\"reason\":\"short reason\"}}}",
+    "Use the feedback examples to avoid repeating mistakes.",
+    JSON.stringify({ feedback: feedback.slice(0, 30), emails: compact }, null, 2)
+  ].join("\n\n");
+  try {
+    const stdout = await workiq(["ask", "-q", prompt], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
+    const parsed = extractJson(stdout);
+    return { suggestions: parsed.suggestions || {} };
+  } catch {
+    return {
+      suggestions: Object.fromEntries(compact.map(message => [message.id, fallbackEmailSuggestion(message)]))
+    };
+  }
+}
+
+async function fetchMessage(id) {
+  const select = "id,subject,from,toRecipients,ccRecipients,receivedDateTime,bodyPreview,isRead,body,webLink";
+  const data = await workiqJson(["fetch", "--urls", `/me/messages/${graphId(id)}?$select=${select}`]);
+  return {
+    ...normalizeMessage(data),
+    toRecipients: data.toRecipients || [],
+    ccRecipients: data.ccRecipients || [],
+    body: data.body || { contentType: "text", content: data.bodyPreview || "" }
+  };
+}
+
+async function replyToMessage(id, comment) {
+  await workiqJson(["do-action", "--url", `/me/messages/${graphId(id)}/reply`, "--body", JSON.stringify({ comment })]);
+  return { ok: true };
+}
+
+async function sendEmailMessage({ to, subject, body }) {
+  const recipients = String(to || "").split(/[;,]/).map(address => address.trim()).filter(Boolean);
+  if (!recipients.length) throw new Error("At least one recipient is required");
+  await sendEmailViaOutlookCom({
+    to: recipients.join(";"),
+    subject: subject || "",
+    body: body || ""
+  });
+  return { ok: true, transport: "outlook-com" };
+}
+
+function sendEmailViaOutlookCom({ to, subject, body }) {
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$outlook = New-Object -ComObject Outlook.Application",
+    "$mail = $outlook.CreateItem(0)",
+    "$mail.To = $env:DAILY_HUB_EMAIL_TO",
+    "$mail.Subject = $env:DAILY_HUB_EMAIL_SUBJECT",
+    "$mail.Body = $env:DAILY_HUB_EMAIL_BODY",
+    "$mail.Send()"
+  ].join("; ");
+  return new Promise((resolve, reject) => {
+    const child = spawn("powershell.exe", ["-STA", "-NoProfile", "-Command", script], {
+      env: {
+        ...process.env,
+        DAILY_HUB_EMAIL_TO: to,
+        DAILY_HUB_EMAIL_SUBJECT: subject,
+        DAILY_HUB_EMAIL_BODY: body
+      },
+      windowsHide: true
+    });
+    let stderr = "";
+    child.stderr.on("data", chunk => { stderr += chunk; });
+    child.on("error", reject);
+    child.on("exit", code => {
+      if (code === 0) resolve();
+      else reject(new Error(stderr.trim() || `Outlook send failed with exit code ${code}`));
+    });
+  });
+}
+
+async function updateMessage(id, patch) {
+  await workiqJson(["update", "--url", `/me/messages/${graphId(id)}`, "--body", JSON.stringify(patch)]);
+  return { ok: true };
+}
+
+async function deleteMessage(id) {
+  await workiq(["delete", "--url", `/me/messages/${graphId(id)}`]);
+  return { ok: true };
+}
+
+async function fetchTeams() {
+  const data = await agencyCall("ListChats");
+  const chats = (data.chats || []).map(formatAgencyChat);
+  const [channels, prefs] = await Promise.all([
+    fetchFollowedChannelActivity().catch(() => []),
+    getTeamsPrefs()
+  ]);
+  const pinned = new Set(prefs.pinnedChats);
+  chats.forEach(chat => { chat.pinned = pinned.has(chat.id); });
+  chats.sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    const aDirect = a.chatType !== "meeting";
+    const bDirect = b.chatType !== "meeting";
+    if (aDirect !== bDirect) return aDirect ? -1 : 1;
+    return new Date(b.lastUpdatedDateTime || 0) - new Date(a.lastUpdatedDateTime || 0);
+  });
+  return { chats, channels };
+}
+
+function formatAgencyChat(chat) {
+  const preview = chat.lastMessagePreview || {};
+  const id = chat.id || "";
+  const topic = (chat.topic || "").trim();
+  const from = preview.from || "";
+  const isMeeting = id.includes("meeting_");
+  const isOneOnOne = !topic && !isMeeting;
+  return {
+    id,
+    topic: topic || (from && !isSelfName(from) ? from : "Chat"),
+    chatType: isMeeting ? "meeting" : isOneOnOne ? "oneOnOne" : "group",
+    lastUpdatedDateTime: preview.createdDateTime || chat.lastUpdatedDateTime || "",
+    preview: cleanHtml(preview.body || ""),
+    members: topic ? [] : [from].filter(Boolean),
+    hasUnread: Boolean(chat.hasUnreadMessages)
+  };
+}
+
+function cleanHtml(value = "") {
+  return String(value)
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .trim();
+}
+
+function isSelfName(name = "") {
+  const n = String(name).toLowerCase();
+  return n.includes("joe lurie") || n === "joe" || n.includes("jolurie");
+}
+
+async function fetchPagedGraph(initialUrl, maxPages = 3) {
+  const pages = [];
+  let next = initialUrl;
+  for (let i = 0; i < maxPages && next; i++) {
+    const page = await workiqJson(["fetch", "--urls", next]).catch(() => ({ value: [] }));
+    pages.push(page);
+    next = graphRelativeUrl(page["@odata.nextLink"]);
+  }
+  return pages;
+}
+
+function graphRelativeUrl(nextLink) {
+  if (!nextLink) return "";
+  try {
+    const parsed = new URL(nextLink);
+    return `${parsed.pathname.replace(/^\/v1\.0/, "")}${parsed.search}`;
+  } catch {
+    return nextLink;
+  }
+}
+
+async function fetchTeamsMessages(chatId) {
+  const data = await agencyCall("ListChatMessages", { chatId });
+  return (data.messages || []).map(message => ({
+    id: message.id,
+    createdDateTime: message.createdDateTime || message.timestamp,
+    from: teamsSenderName(message),
+    content: bodyText(message.body || message.content || ""),
+    contentType: message.body?.contentType || "html"
+  })).reverse();
+}
+
+function teamsSenderName(message) {
+  if (typeof message.from === "string") return message.from;
+  if (typeof message.sender === "string") return message.sender;
+  return message.from?.displayName
+    || message.from?.user?.displayName
+    || message.from?.application?.displayName
+    || message.from?.device?.displayName
+    || message.from?.conversation?.displayName
+    || message.sender?.displayName
+    || message.sender?.user?.displayName
+    || message.sender?.emailAddress?.name
+    || "Unknown";
+}
+
+function bodyText(value) {
+  if (!value) return "";
+  if (typeof value === "string") return value;
+  return value.content || value.text || "";
+}
+
+let agencyInitialized = false;
+let agencyRpcId = 0;
+
+async function agencyCall(name, argumentsObject = {}) {
+  await ensureAgencyInitialized();
+  const response = await agencyRpc("tools/call", { name, arguments: argumentsObject });
+  const content = response?.result?.content || [];
+  const text = content.find(part => part.text)?.text || "{}";
+  const parsed = JSON.parse(text);
+  if (parsed?.isError) throw new Error(parsed.error || text);
+  return parsed;
+}
+
+async function ensureAgencyInitialized() {
+  if (agencyInitialized) return;
+  await agencyRpc("initialize", {
+    protocolVersion: "2024-11-05",
+    capabilities: {},
+    clientInfo: { name: "daily-hub", version: "2.0" }
+  });
+  agencyInitialized = true;
+}
+
+async function agencyRpc(method, params) {
+  const response = await fetch(AGENCY_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++agencyRpcId, method, params })
+  });
+  const text = await response.text();
+  if (!response.ok) throw new Error(text || `Agency HTTP ${response.status}`);
+  const payload = parseSseJson(text);
+  if (payload.error) throw new Error(payload.error.message || JSON.stringify(payload.error));
+  return payload;
+}
+
+function parseSseJson(text) {
+  const line = String(text).split(/\r?\n/).find(row => row.startsWith("data:"));
+  return JSON.parse((line ? line.slice(5) : text).trim());
+}
+
+async function getFollowedChannels() {
+  const rows = await readJsonFile(CHANNELS_PATH, []);
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function getTeamsPrefs() {
+  const prefs = await readJsonFile(TEAMS_PREFS_PATH, { pinnedChats: [] });
+  return { pinnedChats: Array.isArray(prefs.pinnedChats) ? prefs.pinnedChats : [] };
+}
+
+async function saveTeamsPrefs(prefs) {
+  await writeJsonFile(TEAMS_PREFS_PATH, prefs);
+}
+
+async function saveFollowedChannels(rows) {
+  await writeJsonFile(CHANNELS_PATH, rows);
+}
+
+async function fetchTeamsList() {
+  const data = await workiqJson(["fetch", "--urls", "/me/joinedTeams"]);
+  return (data.value || []).map(team => ({
+    id: team.id,
+    displayName: team.displayName || "Unnamed team",
+    description: team.description || ""
+  })).sort((a, b) => a.displayName.localeCompare(b.displayName));
+}
+
+async function fetchTeamChannels(teamId) {
+  const data = await workiqJson(["fetch", "--urls", `/teams/${graphId(teamId)}/channels`]);
+  return (data.value || []).map(channel => ({
+    id: channel.id,
+    displayName: channel.displayName || "Unnamed channel",
+    membershipType: channel.membershipType || "standard"
+  })).sort((a, b) => a.displayName.localeCompare(b.displayName));
+}
+
+async function fetchTeamsWithChannels() {
+  const teams = await fetchTeamsList();
+  const followed = await getFollowedChannels();
+  const followedSet = new Set(followed.map(item => `${item.teamId}:${item.channelId}`));
+  const rows = await Promise.all(teams.map(async team => {
+    try {
+      const channels = await fetchTeamChannels(team.id);
+      return {
+        ...team,
+        channels: channels.map(channel => ({
+          ...channel,
+          followed: followedSet.has(`${team.id}:${channel.id}`)
+        }))
+      };
+    } catch (error) {
+      return { ...team, channels: [], error: error.message };
+    }
+  }));
+  return { teams: rows, followed };
+}
+
+async function fetchFollowedChannelActivity() {
+  const followed = await getFollowedChannels();
+  const batches = await Promise.all(followed.map(async channel => {
+    try {
+      const data = await workiqJson([
+        "fetch",
+        "--urls",
+        `/teams/${graphId(channel.teamId)}/channels/${graphId(channel.channelId)}/messages?$top=5`
+      ]);
+      const messages = (data.value || []).map(message => ({
+        id: message.id,
+        teamId: channel.teamId,
+        channelId: channel.channelId,
+        teamName: channel.teamName,
+        channelName: channel.channelName,
+        from: teamsSenderName(message),
+        createdDateTime: message.createdDateTime,
+        content: message.body?.content || ""
+      }));
+      return { ...channel, messages };
+    } catch (error) {
+      return { ...channel, error: error.message, messages: [] };
+    }
+  }));
+  return batches;
+}
+
+async function fetchChannelThread(teamId, channelId, messageId) {
+  const [message, replies] = await Promise.all([
+    workiqJson(["fetch", "--urls", `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}`]),
+    workiqJson(["fetch", "--urls", `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}/replies?$top=50`]).catch(() => ({ value: [] }))
+  ]);
+  const normalize = item => ({
+    id: item.id,
+    from: teamsSenderName(item),
+    createdDateTime: item.createdDateTime,
+    content: item.body?.content || "",
+    contentType: item.body?.contentType || "html"
+  });
+  return {
+    root: normalize(message),
+    replies: (replies.value || []).map(normalize)
+  };
+}
+
+async function sendTeamsMessage(chatId, content) {
+  await agencyCall("SendMessageToChat", { chatId, content });
+  return { ok: true };
+}
+
+async function replyToChannelMessage({ teamId, channelId, messageId, content }) {
+  await workiqJson([
+    "create",
+    "--url",
+    `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}/replies`,
+    "--body",
+    JSON.stringify({ body: { contentType: "html", content } })
+  ]);
+  return { ok: true };
+}
+
+async function createOneOnOneChat(email) {
+  const body = {
+    chatType: "oneOnOne",
+    members: [
+      {
+        "@odata.type": "#microsoft.graph.aadUserConversationMember",
+        roles: ["owner"],
+        "user@odata.bind": "https://graph.microsoft.com/v1.0/me"
+      },
+      {
+        "@odata.type": "#microsoft.graph.aadUserConversationMember",
+        roles: ["owner"],
+        "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${String(email).replaceAll("'", "''")}')`
+      }
+    ]
+  };
+  const data = await workiqJson(["create", "--url", "/chats", "--body", JSON.stringify(body)]);
+  return data.id;
+}
+
+async function sendTeamsDirect(email, content) {
+  const chatId = await createOneOnOneChat(email);
+  await sendTeamsMessage(chatId, content);
+  return { ok: true, chatId };
+}
+
+async function fetchRecentFiles() {
+  const [local, shared] = await Promise.all([
+    fetchLocalRecentFiles(),
+    fetchSharedFileLinks()
+  ]);
+  const byKey = new Map();
+  for (const item of [...shared, ...local]) {
+    const key = (item.webUrl || item.path || item.name).toLowerCase();
+    if (!byKey.has(key)) byKey.set(key, item);
+  }
+  const prefs = await getFilePrefs();
+  const hidden = new Set(prefs.hidden);
+  const pinned = new Set(prefs.pinned);
+  return [...byKey.values()]
+    .filter(item => !hidden.has(fileKey(item)))
+    .map(item => ({ ...item, key: fileKey(item), pinned: pinned.has(fileKey(item)) }))
+    .sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      return new Date(b.lastModifiedDateTime || 0) - new Date(a.lastModifiedDateTime || 0);
+    })
+    .slice(0, 30);
+}
+
+function fileKey(item) {
+  return (item.webUrl || item.path || item.id || item.name || "").toLowerCase();
+}
+
+async function fetchPeople() {
+  return normalizePeople(await getPeopleRows());
+}
+
+async function getPeopleRows() {
+  try {
+    const rows = JSON.parse(await fsp.readFile(PEOPLE_PATH, "utf8"));
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    const legacy = path.join(os.homedir(), "Desktop", "Daily-hub", "people.json");
+    try {
+      const rows = JSON.parse(await fsp.readFile(legacy, "utf8"));
+      if (Array.isArray(rows)) {
+        await writeJsonFile(PEOPLE_PATH, rows);
+        return rows;
+      }
+    } catch {
+      // no legacy contacts to migrate
+    }
+  }
+  return [];
+}
+
+function normalizePeople(rows) {
+  return rows.map(person => ({
+    id: person.id || person.email || person.name,
+    displayName: person.name || person.displayName || person.email,
+    name: person.name || person.displayName || person.email,
+    email: person.email || "",
+    jobTitle: person.jobTitle || "",
+    department: person.department || "",
+    phones: person.phone ? [person.phone] : []
+  })).filter(person => person.displayName);
+}
+
+function moveItem(rows, id, direction) {
+  const index = rows.findIndex(row => row.id === id);
+  if (index < 0) return rows;
+  const nextIndex = direction === "up" ? index - 1 : index + 1;
+  if (nextIndex < 0 || nextIndex >= rows.length) return rows;
+  const copy = [...rows];
+  [copy[index], copy[nextIndex]] = [copy[nextIndex], copy[index]];
+  return copy;
+}
+
+function reorderRows(rows, order) {
+  const index = new Map(order.map((id, position) => [id, position]));
+  return [...rows].sort((a, b) => {
+    const ai = index.has(a.id) ? index.get(a.id) : Number.MAX_SAFE_INTEGER;
+    const bi = index.has(b.id) ? index.get(b.id) : Number.MAX_SAFE_INTEGER;
+    return ai - bi;
+  });
+}
+
+async function fetchLocalRecentFiles() {
+  const roots = [
+    process.env.OneDriveCommercial,
+    process.env.OneDrive,
+    path.join(os.homedir(), "OneDrive - Microsoft")
+  ].filter(Boolean);
+  const wanted = new Set([".doc", ".docx", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx"]);
+  const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  const deadline = Date.now() + 1800;
+  const files = [];
+
+  async function walk(dir) {
+    if (Date.now() > deadline) return;
+    let entries = [];
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (Date.now() > deadline) return;
+      if (entry.name.startsWith(".") || entry.name.startsWith("~")) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!["node_modules", ".git"].includes(entry.name)) await walk(full);
+        continue;
+      }
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!wanted.has(ext)) continue;
+      try {
+        const stat = await fsp.stat(full);
+        if (stat.mtimeMs < cutoff) continue;
+        files.push({
+          id: full,
+          name: entry.name,
+          path: full,
+          webUrl: "",
+          source: "local",
+          lastModifiedDateTime: stat.mtime.toISOString(),
+          type: ext.slice(1)
+        });
+      } catch {
+        // ignore inaccessible files
+      }
+    }
+  }
+
+  for (const root of roots) await walk(root);
+  return files;
+}
+
+async function fetchSharedFileLinks() {
+  const [mailLinks, teamsLinks] = await Promise.all([
+    fetchOutlookSharedLinks().catch(() => []),
+    fetchTeamsSharedLinks().catch(() => [])
+  ]);
+  return [...mailLinks, ...teamsLinks];
+}
+
+async function fetchOutlookSharedLinks() {
+  const data = await workiqJson(["fetch", "--urls", "/me/messages?$top=12"]);
+  const messages = data.value || [];
+  const details = await Promise.all(messages.slice(0, 8).map(async message => {
+    try {
+      return await fetchMessage(message.id);
+    } catch {
+      return null;
+    }
+  }));
+  return details.flatMap(message => message ? extractFileLinks(
+    message.body?.content || message.preview || "",
+    "outlook",
+    message.receivedDateTime,
+    message.subject
+  ) : []);
+}
+
+async function fetchTeamsSharedLinks() {
+  const teamsData = state.cache.teams.data?.chats ? state.cache.teams.data : await fetchTeams();
+  const chats = (teamsData.chats || []).slice(0, 8);
+  const batches = await Promise.all(chats.map(async chat => {
+    try {
+      const messages = await fetchTeamsMessages(chat.id);
+      return messages.slice(-8).flatMap(message => extractFileLinks(
+        message.content || "",
+        "teams",
+        message.createdDateTime,
+        chat.topic || chat.members?.join(", ") || "Teams chat"
+      ));
+    } catch {
+      return [];
+    }
+  }));
+  return batches.flat();
+}
+
+function extractFileLinks(content, source, when, context) {
+  const links = [];
+  const text = String(content || "")
+    .replaceAll("&amp;", "&")
+    .replaceAll("&quot;", '"');
+  const re = /https:\/\/[^\s"'<>]+/gi;
+  const wantedHost = /(sharepoint\.com|onedrive\.live\.com|1drv\.ms)/i;
+  const wantedExt = /\.(docx?|xlsx?|xlsm|pptx?)(\?|#|$)/i;
+  for (const match of text.matchAll(re)) {
+    const raw = match[0].replace(/[),.;]+$/, "");
+    if (!wantedHost.test(raw) && !wantedExt.test(raw)) continue;
+    let url;
+    try {
+      url = new URL(raw);
+    } catch {
+      continue;
+    }
+    const name = decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() || context || "Shared file");
+    links.push({
+      id: raw,
+      name,
+      webUrl: raw,
+      path: "",
+      source,
+      lastModifiedDateTime: when,
+      type: path.extname(name).slice(1) || "link",
+      context
+    });
+  }
+  return links;
+}
+
+async function fetchSkills() {
+  const roots = [
+    path.join(os.homedir(), ".copilot", "skills"),
+    path.join(os.homedir(), ".scout", "skills")
+  ];
+  const seen = new Set();
+  const skills = [];
+  for (const root of roots) {
+    let entries = [];
+    try {
+      entries = await fsp.readdir(root, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || seen.has(entry.name) || entry.name.endsWith("-workspace")) continue;
+      const skillPath = path.join(root, entry.name, "SKILL.md");
+      let description = "";
+      try {
+        const text = await fsp.readFile(skillPath, "utf8");
+        const frontmatter = text.match(/^---\s*([\s\S]*?)\s*---/);
+        const descMatch = frontmatter?.[1].match(/^description:\s*["']?(.*?)["']?\s*$/m);
+        description = descMatch
+          ? descMatch[1].replace(/\s+/g, " ").replace(/^"|"$/g, "").slice(0, 220)
+          : text.split(/\r?\n/).find(line => line.trim() && !line.startsWith("#") && !line.startsWith("---")) || "";
+      } catch {
+        continue;
+      }
+      seen.add(entry.name);
+      skills.push({
+        name: entry.name,
+        description,
+        source: root.includes(`${path.sep}.scout${path.sep}`) ? "scout" : "copilot"
+      });
+    }
+  }
+  return skills.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function launchCopilotSkill({ skill, filePath = "", context = "" }) {
+  const promptParts = [`Invoke the ${skill} skill.`];
+  if (context) promptParts.push(`Details:\n${context}`);
+  if (filePath) promptParts.push(`File path:\n${filePath}`);
+  const args = ["-i", promptParts.join("\n\n")];
+  if (filePath) args.push("--add-dir", path.dirname(filePath));
+  const child = spawn(COPILOT_EXE, args, {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: false
+  });
+  child.unref();
+}
+
+async function prepareScoutSkill({ skill, filePath = "", context = "" }) {
+  const parts = [`/${skill}`];
+  if (filePath) parts.push(filePath);
+  if (context) parts.push(context);
+  const invocation = parts.join(" ");
+  await new Promise((resolve, reject) => {
+    const ps = spawn("powershell.exe", ["-NoProfile", "-Command", "Set-Clipboard -Value $env:DAILY_HUB_CLIPBOARD"], {
+      env: { ...process.env, DAILY_HUB_CLIPBOARD: invocation },
+      windowsHide: true
+    });
+    ps.on("exit", code => code === 0 ? resolve() : reject(new Error(`Set-Clipboard exited ${code}`)));
+    ps.on("error", reject);
+  });
+  return { ok: true, invocation, copied: true };
+}
+
+async function getShortcuts() {
+  const rows = await readJsonFile(SHORTCUTS_PATH, []);
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function getTasks() {
+  const rows = await readJsonFile(TASKS_PATH, []);
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function saveTasks(rows) {
+  await writeJsonFile(TASKS_PATH, rows);
+}
+
+function localIsoDate(offsetDays = 0) {
+  const date = new Date();
+  date.setDate(date.getDate() + offsetDays);
+  date.setHours(0, 0, 0, 0);
+  const pad = value => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function calendarBounds(offsetDays) {
+  const start = `${localIsoDate(offsetDays)}T00:00:00`;
+  const end = `${localIsoDate(offsetDays + 1)}T00:00:00`;
+  return { start, end };
+}
+
+async function fetchCalendarDay(offsetDays) {
+  const { start, end } = calendarBounds(offsetDays);
+  const data = await workiqJson([
+    "fetch",
+    "--urls",
+    `/me/calendarView?startDateTime=${start}&endDateTime=${end}&$top=25&$orderby=start/dateTime`
+  ]);
+  const targetDate = localIsoDate(offsetDays);
+  const events = (data.value || []).map(event => ({
+    id: event.id,
+    subject: event.subject || "(no subject)",
+    start: event.start,
+    end: event.end,
+    isAllDay: Boolean(event.isAllDay),
+    showAs: event.showAs || "",
+    location: event.location?.displayName || "",
+    organizer: event.organizer?.emailAddress?.name || "",
+    isOnlineMeeting: Boolean(event.isOnlineMeeting),
+    onlineMeetingUrl: event.onlineMeeting?.joinUrl || "",
+    webLink: event.webLink || ""
+  })).filter(event => {
+    if (event.isAllDay) {
+      const startDate = String(event.start?.dateTime || "").slice(0, 10);
+      const endDate = String(event.end?.dateTime || "").slice(0, 10);
+      return targetDate >= startDate && targetDate < endDate;
+    }
+    return localDateFromEvent(event.start) === targetDate;
+  });
+  return markConflicts(events);
+}
+
+function graphDate(eventDateTime) {
+  const value = eventDateTime?.dateTime;
+  if (!value) return null;
+  const suffix = eventDateTime.timeZone === "UTC" && !/[zZ]|[+-]\d\d:\d\d$/.test(value) ? "Z" : "";
+  return new Date(`${value}${suffix}`);
+}
+
+function localDateFromEvent(eventDateTime) {
+  const date = graphDate(eventDateTime);
+  if (!date || Number.isNaN(date.getTime())) return String(eventDateTime?.dateTime || "").slice(0, 10);
+  const pad = number => String(number).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function eventTimeValue(event, field) {
+  const date = graphDate(event[field]);
+  return date ? date.getTime() : 0;
+}
+
+function markConflicts(events) {
+  return events.map((event, index) => {
+    if (event.isAllDay) return { ...event, hasConflict: false };
+    const start = eventTimeValue(event, "start");
+    const end = eventTimeValue(event, "end");
+    const hasConflict = events.some((other, otherIndex) => {
+      if (index === otherIndex || other.isAllDay) return false;
+      const otherStart = eventTimeValue(other, "start");
+      const otherEnd = eventTimeValue(other, "end");
+      return start < otherEnd && end > otherStart;
+    });
+    return { ...event, hasConflict };
+  });
+}
+
+async function fetchTodaySummary() {
+  const [meetingsToday, meetingsTomorrow, tasks] = await Promise.all([
+    fetchCalendarDay(0).catch(error => ({ error: error.message, items: [] })),
+    fetchCalendarDay(1).catch(error => ({ error: error.message, items: [] })),
+    getTasks()
+  ]);
+  const tomorrowItems = Array.isArray(meetingsTomorrow) ? meetingsTomorrow : [];
+  const prep = await generateTomorrowPrep(tomorrowItems).catch(() => []);
+  return {
+    meetingsToday: Array.isArray(meetingsToday) ? meetingsToday : [],
+    meetingsTodayError: meetingsToday.error || null,
+    meetingsTomorrow: Array.isArray(meetingsTomorrow) ? meetingsTomorrow : [],
+    meetingsTomorrowError: meetingsTomorrow.error || null,
+    tomorrowPrep: prep,
+    tasks
+  };
+}
+
+async function generateTomorrowPrep(meetings) {
+  const candidates = meetings.filter(meeting =>
+    !meeting.isAllDay &&
+    !/\b(oof|out of office|pto|vacation|holiday)\b/i.test(meeting.subject || "")
+  ).slice(0, 6);
+  return Promise.all(candidates.map(async meeting => {
+    const prompt = [
+      "Create 2-3 concise prep bullets for this meeting.",
+      "Focus on what Joe should review, decide, ask, or be ready to discuss.",
+      "Return only bullet lines, no intro.",
+      JSON.stringify({
+        subject: meeting.subject,
+        organizer: meeting.organizer,
+        location: meeting.location,
+        start: meeting.start
+      }, null, 2)
+    ].join("\n\n");
+    try {
+      const stdout = await workiq(["ask", "-q", prompt], { timeout: 90_000, maxBuffer: 2 * 1024 * 1024 });
+      const bullets = cleanAiText(stdout)
+        .split(/\r?\n/)
+        .map(line => line.replace(/^[-*•]\s*/, "").trim())
+        .filter(Boolean)
+        .slice(0, 3);
+      return { meetingId: meeting.id, subject: meeting.subject, bullets };
+    } catch {
+      return {
+        meetingId: meeting.id,
+        subject: meeting.subject,
+        bullets: [
+          "Review the invite and any related recent messages.",
+          "Identify the decision, ask, or follow-up you want to drive.",
+          "Prepare any customer or project updates you may need."
+        ]
+      };
+    }
+  }));
+}
+
+async function saveShortcuts(rows) {
+  await writeJsonFile(SHORTCUTS_PATH, rows);
+}
+
+async function getNotes() {
+  const rows = await readJsonFile(NOTES_PATH, []);
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function saveNotes(rows) {
+  await writeJsonFile(NOTES_PATH, rows);
+}
+
+function openShortcutTarget(target) {
+  const child = spawn("cmd.exe", ["/d", "/c", "start", "", target], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true
+  });
+  child.unref();
+}
+
+function startShortcutBrowse() {
+  const id = `browse-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const resultPath = path.join(DATA_DIR, `${id}.json`);
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    "Add-Type -AssemblyName System.Windows.Forms | Out-Null",
+    "$dlg = New-Object System.Windows.Forms.OpenFileDialog",
+    "$dlg.Title = 'Daily Hub - Choose shortcut target'",
+    "$dlg.InitialDirectory = [Environment]::GetFolderPath('UserProfile')",
+    "$dlg.Filter = 'Apps, shortcuts, and files (*.exe;*.lnk;*.url;*.cmd;*.bat;*.doc;*.docx;*.xls;*.xlsx;*.ppt;*.pptx)|*.exe;*.lnk;*.url;*.cmd;*.bat;*.doc;*.docx;*.xls;*.xlsx;*.ppt;*.pptx|All files (*.*)|*.*'",
+    "$dlg.CheckFileExists = $true",
+    "$owner = New-Object System.Windows.Forms.Form",
+    "$owner.TopMost = $true",
+    "$owner.ShowInTaskbar = $false",
+    "$result = @{ cancelled = $true }",
+    "if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { $result = @{ cancelled = $false; target = $dlg.FileName; name = [IO.Path]::GetFileNameWithoutExtension($dlg.FileName) } }",
+    "$result | ConvertTo-Json -Compress | Set-Content -LiteralPath $env:DAILY_HUB_BROWSE_RESULT -Encoding UTF8"
+  ].join("; ");
+  const child = spawn("powershell.exe", ["-STA", "-NoProfile", "-Command", script], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: false,
+    env: { ...process.env, DAILY_HUB_BROWSE_RESULT: resultPath }
+  });
+  child.unref();
+  return { id };
+}
+
+async function readShortcutBrowseResult(id) {
+  const safeId = String(id || "").replace(/[^a-zA-Z0-9_.-]/g, "");
+  if (!safeId) return null;
+  const file = path.join(DATA_DIR, `${safeId}.json`);
+  try {
+    const result = JSON.parse(await fsp.readFile(file, "utf8"));
+    await fsp.unlink(file).catch(() => {});
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+async function aiCompose(kind, context, instruction = "") {
+  const source = kind === "teams" ? "Teams message" : "email";
+  const prompt = [
+    `Draft a concise, professional reply to this ${source}.`,
+    "Return only the reply text. Do not send it.",
+    instruction ? `User instruction: ${instruction}` : "",
+    "Context:",
+    JSON.stringify(context, null, 2).slice(0, 12_000)
+  ].filter(Boolean).join("\n\n");
+  const stdout = await workiq(["ask", "-q", prompt], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
+  return { draft: cleanAiText(stdout) };
+}
+
+async function aiRewrite(kind, text, instruction = "") {
+  const draft = String(text || "").trim();
+  if (!draft) return { draft: "" };
+  const prompt = [
+    "You are rewriting an existing draft that is already provided below.",
+    "Do not ask the user to paste anything. Do not explain your changes.",
+    `Output only the rewritten ${kind === "teams" ? "Teams message" : "email body"}.`,
+    "Keep it natural, concise, and in Joe's friendly professional voice.",
+    instruction ? `Additional instruction: ${instruction}` : "",
+    "<draft>",
+    draft,
+    "</draft>"
+  ].filter(Boolean).join("\n\n");
+  const stdout = await workiq(["ask", "-q", prompt], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
+  const rewritten = cleanAiText(stdout);
+  const finalDraft = looksLikeRewriteFailure(rewritten) ? rewriteFallback(draft) : rewritten;
+  return { draft: polishCasualGreeting(finalDraft) };
+}
+
+async function aiDraftTeamsIntent(intent, person) {
+  const prompt = [
+    "Compose a short, natural Microsoft Teams chat message in Joe's voice.",
+    "Return only the message text. Do not include quotation marks.",
+    `Recipient: ${person.displayName || person.email}`,
+    `Intent: ${intent}`
+  ].join("\n\n");
+  const stdout = await workiq(["ask", "-q", prompt], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
+  return { draft: cleanAiText(stdout) };
+}
+
+function resolvePersonFromIntent(intent, people) {
+  const lower = String(intent || "").toLowerCase();
+  const scored = people.map(person => {
+    const name = String(person.displayName || person.name || "").toLowerCase();
+    const email = String(person.email || "").toLowerCase();
+    const tokens = name.split(/\s+/).filter(Boolean);
+    let score = 0;
+    if (name && lower.includes(name)) score += 100;
+    if (email && lower.includes(email)) score += 100;
+    for (const token of tokens) if (token.length > 2 && lower.includes(token)) score += 20;
+    return { person, score };
+  }).filter(item => item.score > 0).sort((a, b) => b.score - a.score);
+  return scored[0]?.person || null;
+}
+
+function fingerprint(data) {
+  if (Array.isArray(data)) {
+    return JSON.stringify(data.map(item => item.id || item.name || item.lastUpdatedDateTime));
+  }
+  return JSON.stringify(data);
+}
+
+async function refreshCache(key, loader) {
+  try {
+    const data = await loader();
+    const fp = fingerprint(data);
+    const previous = state.cache[key].fingerprint;
+    state.cache[key] = { data, error: null, updatedAt: new Date().toISOString(), fingerprint: fp };
+    if (previous && previous !== fp) broadcast({ type: "update", tile: key, data });
+  } catch (error) {
+    state.cache[key].error = error.message;
+    broadcast({ type: "error", tile: key, message: error.message });
+  }
+}
+
+function broadcast(event) {
+  const payload = `event: ${event.type || "message"}\ndata: ${JSON.stringify(event)}\n\n`;
+  for (const res of state.clients) res.write(payload);
+}
+
+function startPolling() {
+  const jobs = [
+    ["outlook", fetchOutlook, config.polling.outlookMs],
+    ["teams", fetchTeams, config.polling.teamsMs],
+    ["today", fetchTodaySummary, config.polling.todayMs],
+    ["people", fetchPeople, config.polling.peopleMs],
+    ["files", fetchRecentFiles, config.polling.filesMs],
+    ["skills", fetchSkills, config.polling.skillsMs]
+  ];
+  for (const [key, loader, interval] of jobs) {
+    refreshCache(key, loader);
+    state.timers.push(setInterval(() => refreshCache(key, loader), interval));
+  }
+}
+
+async function routeApi(req, res, url) {
+  if (url.pathname === "/api/events") {
+    res.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-store",
+      connection: "keep-alive"
+    });
+    res.write(`event: hello\ndata: ${JSON.stringify({ ok: true })}\n\n`);
+    state.clients.add(res);
+    req.on("close", () => state.clients.delete(res));
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/config") {
+    sendJson(res, 200, { automation: config.automation, polling: config.polling });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/today") {
+    await refreshCache("today", fetchTodaySummary);
+    sendJson(res, 200, state.cache.today);
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/tasks") {
+    const body = await readBody(req);
+    const title = String(body.title || "").trim();
+    if (!title) return sendJson(res, 400, { error: "title is required" });
+    const rows = await getTasks();
+    rows.unshift({ id: `task-${Date.now()}`, title, completed: false, createdAt: new Date().toISOString() });
+    await saveTasks(rows);
+    sendJson(res, 200, { data: rows });
+    return;
+  }
+
+  const taskMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)\/(toggle|delete)$/);
+  if (req.method === "POST" && taskMatch) {
+    const id = decodeURIComponent(taskMatch[1]);
+    const action = taskMatch[2];
+    const rows = await getTasks();
+    const next = action === "delete"
+      ? rows.filter(task => task.id !== id)
+      : rows.map(task => task.id === id ? { ...task, completed: !task.completed } : task);
+    await saveTasks(next);
+    sendJson(res, 200, { data: next });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/config/automation") {
+    const body = await readBody(req);
+    const next = {
+      outlook: body.outlook || config.automation.outlook,
+      teams: body.teams || config.automation.teams,
+      allowAutoSend: Boolean(body.allowAutoSend && config.automation.allowAutoSend)
+    };
+    if (!["off", "suggest", "auto"].includes(next.outlook)) next.outlook = "suggest";
+    if (!["off", "suggest", "auto"].includes(next.teams)) next.teams = "suggest";
+    config.automation = next;
+    await fsp.writeFile(CONFIG_PATH, JSON.stringify(config, null, 2));
+    sendJson(res, 200, { automation: config.automation });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/outlook/messages") {
+    await refreshCache("outlook", fetchOutlook);
+    sendJson(res, 200, state.cache.outlook);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/outlook/suggestions") {
+    const messages = state.cache.outlook.data?.length ? state.cache.outlook.data : await fetchOutlook();
+    sendJson(res, 200, await suggestEmailActions(messages));
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/outlook/suggestions/feedback") {
+    const body = await readBody(req);
+    const rows = await getEmailFeedback();
+    rows.unshift({
+      id: body.id || "",
+      subject: body.subject || "",
+      suggestedAction: body.action || "",
+      reason: body.reason || "",
+      createdAt: new Date().toISOString()
+    });
+    await saveEmailFeedback(rows);
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/outlook/send") {
+    const body = await readBody(req);
+    sendJson(res, 200, await sendEmailMessage(body));
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/ai/rewrite") {
+    const body = await readBody(req);
+    sendJson(res, 200, await aiRewrite(body.kind || "email", body.text || "", body.instruction || ""));
+    return;
+  }
+
+  const messageMatch = url.pathname.match(/^\/api\/outlook\/messages\/(.+?)(?:\/(reply|read|delete|compose))?$/);
+  if (messageMatch) {
+    const id = decodeURIComponent(messageMatch[1]);
+    const action = messageMatch[2];
+    if (req.method === "GET" && !action) return sendJson(res, 200, await fetchMessage(id));
+    const body = await readBody(req);
+    if (req.method === "POST" && action === "reply") return sendJson(res, 200, await replyToMessage(id, body.comment || ""));
+    if (req.method === "POST" && action === "read") return sendJson(res, 200, await updateMessage(id, { isRead: true }));
+    if (req.method === "POST" && action === "delete") return sendJson(res, 200, await deleteMessage(id));
+    if (req.method === "POST" && action === "compose") {
+      const message = await fetchMessage(id);
+      return sendJson(res, 200, await aiCompose("outlook", message, body.instruction || ""));
+    }
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/teams/chats") {
+    await refreshCache("teams", fetchTeams);
+    sendJson(res, 200, state.cache.teams);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/teams/teams") {
+    sendJson(res, 200, { data: await fetchTeamsList() });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/teams/channels-browser") {
+    sendJson(res, 200, await fetchTeamsWithChannels());
+    return;
+  }
+
+  const teamChannelsMatch = url.pathname.match(/^\/api\/teams\/teams\/([^/]+)\/channels$/);
+  if (req.method === "GET" && teamChannelsMatch) {
+    sendJson(res, 200, { data: await fetchTeamChannels(decodeURIComponent(teamChannelsMatch[1])), followed: await getFollowedChannels() });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/teams/followed-channels") {
+    sendJson(res, 200, { data: await getFollowedChannels() });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/teams/followed-channels") {
+    const body = await readBody(req);
+    const rows = await getFollowedChannels();
+    const key = `${body.teamId}:${body.channelId}`;
+    const without = rows.filter(row => `${row.teamId}:${row.channelId}` !== key);
+    const next = body.follow
+      ? [...without, {
+          teamId: body.teamId,
+          teamName: body.teamName,
+          channelId: body.channelId,
+          channelName: body.channelName
+        }]
+      : without;
+    await saveFollowedChannels(next);
+    await refreshCache("teams", fetchTeams);
+    sendJson(res, 200, { data: next });
+    return;
+  }
+
+  const chatMatch = url.pathname.match(/^\/api\/teams\/chats\/(.+?)(?:\/(messages|send|compose))?$/);
+  if (chatMatch) {
+    const chatId = decodeURIComponent(chatMatch[1]);
+    const action = chatMatch[2];
+    if (req.method === "GET" && action === "messages") return sendJson(res, 200, { data: await fetchTeamsMessages(chatId) });
+    const body = await readBody(req);
+    if (req.method === "POST" && action === "send") return sendJson(res, 200, await sendTeamsMessage(chatId, body.content || ""));
+    if (req.method === "POST" && action === "compose") {
+      const messages = await fetchTeamsMessages(chatId);
+      return sendJson(res, 200, await aiCompose("teams", messages.slice(-8), body.instruction || ""));
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/teams/direct-send") {
+      const body = await readBody(req);
+      sendJson(res, 200, await sendTeamsDirect(body.email, body.content || ""));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/teams/channel-reply") {
+      const body = await readBody(req);
+      sendJson(res, 200, await replyToChannelMessage(body));
+      return;
+    }
+
+    const channelThreadMatch = url.pathname.match(/^\/api\/teams\/channels\/(.+?)\/(.+?)\/messages\/(.+?)\/thread$/);
+    if (req.method === "GET" && channelThreadMatch) {
+      sendJson(res, 200, await fetchChannelThread(
+        decodeURIComponent(channelThreadMatch[1]),
+        decodeURIComponent(channelThreadMatch[2]),
+        decodeURIComponent(channelThreadMatch[3])
+      ));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/teams/quick-compose") {
+      const body = await readBody(req);
+      const intent = String(body.intent || "").trim();
+      if (!intent) return sendJson(res, 400, { error: "intent is required" });
+      const people = normalizePeople(await getPeopleRows());
+      const person = resolvePersonFromIntent(intent, people);
+      if (!person?.email) return sendJson(res, 404, { error: "Could not resolve a recipient from People. Try including their full name or email." });
+      const draft = await aiDraftTeamsIntent(intent, person);
+      sendJson(res, 200, { ...draft, person });
+      return;
+    }
+
+    const chatPinMatch = url.pathname.match(/^\/api\/teams\/chats\/(.+?)\/(pin|unpin)$/);
+    if (req.method === "POST" && chatPinMatch) {
+      const chatId = decodeURIComponent(chatPinMatch[1]);
+      const action = chatPinMatch[2];
+      const prefs = await getTeamsPrefs();
+      prefs.pinnedChats = action === "pin"
+        ? [...new Set([chatId, ...prefs.pinnedChats])]
+        : prefs.pinnedChats.filter(id => id !== chatId);
+      await saveTeamsPrefs(prefs);
+      await refreshCache("teams", fetchTeams);
+      sendJson(res, 200, state.cache.teams);
+      return;
+    }
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/files/recent") {
+    await refreshCache("files", fetchRecentFiles);
+    sendJson(res, 200, state.cache.files);
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/files/prefs") {
+    const body = await readBody(req);
+    const key = String(body.key || "").toLowerCase();
+    if (!key) return sendJson(res, 400, { error: "key is required" });
+    const prefs = await getFilePrefs();
+    if (body.action === "hide") {
+      prefs.hidden = [...new Set([...prefs.hidden, key])];
+      prefs.pinned = prefs.pinned.filter(item => item !== key);
+    } else if (body.action === "pin") {
+      prefs.pinned = [...new Set([key, ...prefs.pinned])];
+      prefs.hidden = prefs.hidden.filter(item => item !== key);
+    } else if (body.action === "unpin") {
+      prefs.pinned = prefs.pinned.filter(item => item !== key);
+    } else if (body.action === "restoreHidden") {
+      prefs.hidden = prefs.hidden.filter(item => item !== key);
+    } else {
+      return sendJson(res, 400, { error: "unknown action" });
+    }
+    await writeJsonFile(FILE_PREFS_PATH, prefs);
+    await refreshCache("files", fetchRecentFiles);
+    sendJson(res, 200, { ok: true, prefs });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/people") {
+    await refreshCache("people", fetchPeople);
+    sendJson(res, 200, state.cache.people);
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/people/reorder") {
+    const body = await readBody(req);
+    const rows = reorderRows(await getPeopleRows(), Array.isArray(body.order) ? body.order : []);
+    await writeJsonFile(PEOPLE_PATH, rows);
+    await refreshCache("people", fetchPeople);
+    sendJson(res, 200, { data: normalizePeople(rows) });
+    return;
+  }
+
+  const peopleMoveMatch = url.pathname.match(/^\/api\/people\/([^/]+)\/move$/);
+  if (req.method === "POST" && peopleMoveMatch) {
+    const id = decodeURIComponent(peopleMoveMatch[1]);
+    const body = await readBody(req);
+    const rows = moveItem(await getPeopleRows(), id, body.direction === "up" ? "up" : "down");
+    await writeJsonFile(PEOPLE_PATH, rows);
+    await refreshCache("people", fetchPeople);
+    sendJson(res, 200, { data: normalizePeople(rows) });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/skills") {
+    await refreshCache("skills", fetchSkills);
+    sendJson(res, 200, state.cache.skills);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/shortcuts") {
+    sendJson(res, 200, { data: await getShortcuts() });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/shortcuts/reorder") {
+    const body = await readBody(req);
+    const rows = reorderRows(await getShortcuts(), Array.isArray(body.order) ? body.order : []);
+    await saveShortcuts(rows);
+    sendJson(res, 200, { data: rows });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/shortcuts/browse") {
+    sendJson(res, 200, { pending: true, ...startShortcutBrowse() });
+    return;
+  }
+
+  const browseResultMatch = url.pathname.match(/^\/api\/shortcuts\/browse\/([^/]+)$/);
+  if (req.method === "GET" && browseResultMatch) {
+    const result = await readShortcutBrowseResult(decodeURIComponent(browseResultMatch[1]));
+    sendJson(res, 200, result || { pending: true });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/shortcuts") {
+    const body = await readBody(req);
+    if (!body.name || !body.target) return sendJson(res, 400, { error: "name and target are required" });
+    const rows = await getShortcuts();
+    const target = await resolveShortcutTarget(body.target);
+    const item = {
+      id: `sc-${Date.now()}`,
+      name: String(body.name).trim(),
+      target,
+      icon: shortcutIcon(target),
+      iconData: await shortcutIconData(target),
+      createdAt: new Date().toISOString()
+    };
+    rows.unshift(item);
+    await saveShortcuts(rows);
+    sendJson(res, 200, { data: rows });
+    return;
+  }
+
+  const shortcutUpdateMatch = url.pathname.match(/^\/api\/shortcuts\/([^/]+)\/update$/);
+  if (req.method === "POST" && shortcutUpdateMatch) {
+    const id = decodeURIComponent(shortcutUpdateMatch[1]);
+    const body = await readBody(req);
+    const rows = await getShortcuts();
+    const next = [];
+    for (const row of rows) {
+      if (row.id !== id) {
+        next.push(row);
+        continue;
+      }
+      const target = await resolveShortcutTarget(body.target || row.target);
+      next.push({
+          ...row,
+          name: String(body.name || row.name).trim(),
+          target,
+          icon: shortcutIcon(target),
+          iconData: await shortcutIconData(target),
+          updatedAt: new Date().toISOString()
+        });
+    }
+    await saveShortcuts(next);
+    sendJson(res, 200, { data: next });
+    return;
+  }
+
+  const shortcutMoveMatch = url.pathname.match(/^\/api\/shortcuts\/([^/]+)\/move$/);
+  if (req.method === "POST" && shortcutMoveMatch) {
+    const id = decodeURIComponent(shortcutMoveMatch[1]);
+    const body = await readBody(req);
+    const rows = moveItem(await getShortcuts(), id, body.direction === "up" ? "up" : "down");
+    await saveShortcuts(rows);
+    sendJson(res, 200, { data: rows });
+    return;
+  }
+
+  const shortcutMatch = url.pathname.match(/^\/api\/shortcuts\/([^/]+)\/(open|delete)$/);
+  if (shortcutMatch) {
+    const id = decodeURIComponent(shortcutMatch[1]);
+    const action = shortcutMatch[2];
+    const rows = await getShortcuts();
+    const item = rows.find(row => row.id === id);
+    if (!item) return sendJson(res, 404, { error: "shortcut not found" });
+    if (req.method === "POST" && action === "open") {
+      openShortcutTarget(item.target);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (req.method === "POST" && action === "delete") {
+      const next = rows.filter(row => row.id !== id);
+      await saveShortcuts(next);
+      sendJson(res, 200, { data: next });
+      return;
+    }
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/notes") {
+    sendJson(res, 200, { data: await getNotes() });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/notes") {
+    const body = await readBody(req);
+    const text = String(body.text || "").trim();
+    if (!text) return sendJson(res, 400, { error: "text is required" });
+    const rows = await getNotes();
+    rows.unshift({ id: `note-${Date.now()}`, text, createdAt: new Date().toISOString() });
+    await saveNotes(rows);
+    sendJson(res, 200, { data: rows });
+    return;
+  }
+
+  const noteMatch = url.pathname.match(/^\/api\/notes\/([^/]+)\/(update|delete)$/);
+  if (noteMatch) {
+    const id = decodeURIComponent(noteMatch[1]);
+    const action = noteMatch[2];
+    const rows = await getNotes();
+    if (req.method === "POST" && action === "delete") {
+      const next = rows.filter(row => row.id !== id);
+      await saveNotes(next);
+      sendJson(res, 200, { data: next });
+      return;
+    }
+    if (req.method === "POST" && action === "update") {
+      const body = await readBody(req);
+      const next = rows.map(row => row.id === id ? { ...row, text: String(body.text || "").trim(), updatedAt: new Date().toISOString() } : row);
+      await saveNotes(next.filter(row => row.text));
+      sendJson(res, 200, { data: next.filter(row => row.text) });
+      return;
+    }
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/skills/launch") {
+    const body = await readBody(req);
+    if (!body.skill) return sendJson(res, 400, { error: "skill is required" });
+    if (body.runtime === "scout") {
+      return sendJson(res, 200, await prepareScoutSkill(body));
+    }
+    launchCopilotSkill(body);
+    sendJson(res, 200, { ok: true, runtime: "copilot" });
+    return;
+  }
+
+  sendJson(res, 404, { error: "Not found" });
+}
+
+function serveStatic(req, res, url) {
+  const requested = url.pathname === "/" ? "/index.html" : url.pathname;
+  const filePath = path.normalize(path.join(PUBLIC_DIR, requested));
+  if (!filePath.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403);
+    res.end("Forbidden");
+    return;
+  }
+  fs.readFile(filePath, (error, content) => {
+    if (error) {
+      res.writeHead(404);
+      res.end("Not found");
+      return;
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    const type = {
+      ".html": "text/html; charset=utf-8",
+      ".css": "text/css; charset=utf-8",
+      ".js": "text/javascript; charset=utf-8",
+      ".svg": "image/svg+xml"
+    }[ext] || "application/octet-stream";
+    res.writeHead(200, { "content-type": type });
+    res.end(content);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host}`);
+  try {
+    if (url.pathname.startsWith("/api/")) {
+      await routeApi(req, res, url);
+      return;
+    }
+    serveStatic(req, res, url);
+  } catch (error) {
+    sendJson(res, 500, { error: error.message });
+  }
+});
+
+fsp.mkdir(DATA_DIR, { recursive: true })
+  .then(() => {
+    startPolling();
+    server.listen(config.port, config.host, () => {
+      console.log(`Daily Hub running at http://${config.host}:${config.port}`);
+    });
+  })
+  .catch(error => {
+    console.error(error);
+    process.exit(1);
+  });

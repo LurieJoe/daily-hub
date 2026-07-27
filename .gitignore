@@ -1,58 +1,19 @@
-# Python
-__pycache__/
-*.pyc
-*.pyo
-*.egg-info/
-dist/
-build/
-*.egg
-
-# Environment & secrets
 .env
+.env.local
 .token_cache.json
 .teams_token_cache.json
 .teams_app_id.json
 
-# Runtime data (generated at runtime)
+node_modules/
+npm-debug.log*
+
+data/*
+!data/.gitkeep
+
+*.log
 daily-hub.log
-daily-hub-err.log
 daily-hub-test.log
 daily-hub-test-err.log
-triage_log.json
-triage_stats.json
-triage_suggestions.json
-teams_test.json
-inbox_entries.db
-move_history.json
-channel_follows.json
-channel_autoreply.json
-channel_autoreply_drafts.json
 
-# Docs build artifacts (large binaries — keep .excalidraw source files)
-docs/*.docx
-docs/*.pptx
-docs/*.png
-docs/node_modules/
-
-# OS
-Thumbs.db
-Desktop.ini
 .DS_Store
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# Tool / agent work dirs
-.playwright-mcp/
-.retemplate-work/
-
-meeting_links.json
-people.json
-groups.json
-people_resolve_cache.json
-
-# Stray snapshot from CRM triage skill (not part of Daily Hub)
-crm_snapshot.md
+Thumbs.db

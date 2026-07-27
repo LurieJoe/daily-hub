@@ -1,0 +1,16 @@
+{
+  "host": "127.0.0.1",
+  "port": 5050,
+  "polling": {
+    "outlookMs": 60000,
+    "teamsMs": 60000,
+    "peopleMs": 300000,
+    "filesMs": 300000,
+    "skillsMs": 300000
+  },
+  "automation": {
+    "outlook": "suggest",
+    "teams": "suggest",
+    "allowAutoSend": false
+  }
+}

@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <script>
+  (() => {
+    const param = new URLSearchParams(window.location.search).get("scoutTheme");
+    const theme =
+      param || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.setAttribute("data-theme", theme);
+  })();
+  </script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daily Hub</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <span></span><span></span><span></span><span></span>
+      </div>
+      <div>
+        <p class="eyebrow">Local command center</p>
+        <h1>Daily Hub</h1>
+      </div>
+    </div>
+    <nav class="toolbar">
+      <button class="ghost" data-view-button="dashboard">Dashboard</button>
+      <button class="ghost" data-view-button="skills">Skills</button>
+      <button class="ghost" id="dashboard-reset">Reset Dashboard</button>
+      <button class="ghost" id="refresh-all">Refresh all</button>
+      <div class="theme-picker">
+        <button class="ghost" id="theme-toggle">Theme</button>
+        <div class="theme-menu hidden" id="theme-menu"></div>
+      </div>
+      <button class="primary" id="settings-open">Automation</button>
+    </nav>
+  </header>
+
+  <main class="dashboard view" id="dashboard-view">
+    <section class="tile large" data-tile="outlook">
+      <div class="tile-header">
+        <div>
+          <h2>Outlook</h2>
+          <p id="outlook-status">Graph-backed inbox</p>
+        </div>
+        <div class="actions">
+          <span class="badge" id="outlook-badge">0</span>
+          <button class="ghost small" data-refresh="outlook">Refresh</button>
+          <button class="primary small" id="email-new">New</button>
+        </div>
+      </div>
+      <div class="tile-body list" id="outlook-list"></div>
+    </section>
+
+    <section class="tile large" data-tile="teams">
+      <div class="tile-header">
+        <div>
+          <h2>Teams</h2>
+          <p id="teams-status">Chats and followed channels</p>
+        </div>
+        <div class="actions">
+          <button class="ghost small" id="channels-open">Channels</button>
+          <button class="ghost small" data-refresh="teams">Refresh</button>
+        </div>
+      </div>
+      <div class="tile-body split">
+        <div>
+          <div class="stack">
+            <input id="teams-quick" class="input" placeholder="Send message to Aaron asking about his weekend">
+            <button class="primary small" id="teams-quick-compose">AI compose chat</button>
+          </div>
+          <h3 class="section-title">Chats</h3>
+          <div class="list compact" id="teams-list"></div>
+          <h3 class="section-title">Followed channels</h3>
+          <div class="list compact" id="channels-list"></div>
+        </div>
+        <div class="conversation" id="teams-conversation">
+          <p class="empty">Select a chat to view messages.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="tile" data-tile="today">
+      <div class="tile-header">
+        <div>
+          <h2>Today</h2>
+          <p>Fast daily overview</p>
+        </div>
+      </div>
+      <div class="tile-body">
+        <h3 class="section-title">Today's meetings</h3>
+        <div class="list compact" id="today-meetings"></div>
+        <h3 class="section-title">Prep for tomorrow</h3>
+        <div class="list compact" id="tomorrow-meetings"></div>
+        <h3 class="section-title">Tasks</h3>
+        <div class="stack">
+          <input id="task-title" class="input" placeholder="Add a task">
+          <button class="primary small" id="task-add">Add task</button>
+        </div>
+        <div class="list compact" id="tasks-list"></div>
+      </div>
+    </section>
+
+    <section class="tile" data-tile="people">
+      <div class="tile-header">
+        <div>
+          <h2>People</h2>
+          <p>Relevant contacts</p>
+        </div>
+        <button class="ghost small" data-refresh="people">Refresh</button>
+      </div>
+      <div class="tile-body">
+        <input id="people-filter" class="input" placeholder="Filter people">
+        <div class="list compact" id="people-list"></div>
+      </div>
+    </section>
+
+    <section class="tile" data-tile="shortcuts">
+      <div class="tile-header">
+        <div>
+          <h2>Shortcuts</h2>
+          <p>Apps, files, and links</p>
+        </div>
+      </div>
+      <div class="tile-body">
+        <div class="stack">
+          <input id="shortcut-name" class="input" placeholder="Name">
+          <input id="shortcut-target" class="input" placeholder="URL or local path">
+          <input id="shortcut-file-picker" type="file" class="hidden">
+          <div class="actions">
+            <button class="ghost" id="shortcut-browse">Browse</button>
+            <button class="primary" id="shortcut-add">Add shortcut</button>
+          </div>
+        </div>
+        <div class="list compact" id="shortcuts-list"></div>
+      </div>
+    </section>
+
+    <section class="tile" data-tile="scratchpad">
+      <div class="tile-header">
+        <div>
+          <h2>Scratchpad</h2>
+          <p>Quick persistent notes</p>
+        </div>
+      </div>
+      <div class="tile-body">
+        <textarea id="note-text" class="textarea" rows="3" placeholder="Add a note..."></textarea>
+        <div class="item-actions">
+          <button class="primary small" id="note-add">Add note</button>
+        </div>
+        <div class="list compact" id="notes-list"></div>
+      </div>
+    </section>
+
+    <section class="tile" data-tile="files">
+      <div class="tile-header">
+        <div>
+          <h2>Recent files</h2>
+          <p>Microsoft 365 documents</p>
+        </div>
+        <button class="ghost small" data-refresh="files">Refresh</button>
+      </div>
+      <div class="tile-body list compact" id="files-list"></div>
+    </section>
+
+  </main>
+
+  <main class="skills-page view hidden" id="skills-view">
+    <section class="skills-browser">
+      <div class="tile-header">
+        <div>
+          <h2>Skills</h2>
+          <p>Add the skills you want as tiles</p>
+        </div>
+        <button class="ghost small" data-refresh="skills">Refresh</button>
+      </div>
+      <div class="skills-controls">
+        <input id="skill-filter" class="input" placeholder="Filter skills to add">
+        <select id="skill-picker" class="input"></select>
+        <button class="primary" id="skill-add">Add skill tile</button>
+      </div>
+      <div class="skill-tile-canvas" id="skills-list"></div>
+    </section>
+  </main>
+
+  <dialog id="reply-dialog">
+    <form method="dialog" class="dialog-card">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow" id="reply-kind">Reply</p>
+          <h2 id="reply-title">Compose reply</h2>
+        </div>
+        <button class="ghost small icon-action" value="cancel" title="Close">×</button>
+      </div>
+      <p class="muted" id="reply-context"></p>
+      <label class="label" for="reply-instruction">AI instruction</label>
+      <input id="reply-instruction" class="input" placeholder="Optional: tone, key point, or ask">
+      <div class="reply-actions">
+        <button type="button" class="ghost" id="ai-compose">AI Compose</button>
+        <span id="compose-status" class="muted"></span>
+      </div>
+      <label class="label" for="reply-body">Reply text</label>
+      <textarea id="reply-body" rows="9" class="textarea"></textarea>
+      <div class="dialog-footer">
+        <button type="button" class="ghost" id="reply-cancel">Cancel</button>
+        <button type="button" class="primary" id="reply-send">Send reviewed reply</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dialog">
+    <form method="dialog" class="dialog-card narrow">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">Review-first automation</p>
+          <h2>AI reply settings</h2>
+        </div>
+        <button class="ghost small icon-action" value="cancel" title="Close">×</button>
+      </div>
+      <p class="muted">Auto-send is intentionally unavailable until you explicitly unlock it in configuration. For now, Suggest prepares editable inline replies only.</p>
+      <label class="label" for="outlook-mode">Outlook replies</label>
+      <select id="outlook-mode" class="input">
+        <option value="off">Off</option>
+        <option value="suggest">Suggest for review</option>
+        <option value="auto" disabled>Auto-send later</option>
+      </select>
+      <label class="label" for="teams-mode">Teams replies</label>
+      <select id="teams-mode" class="input">
+        <option value="off">Off</option>
+        <option value="suggest">Suggest for review</option>
+        <option value="auto" disabled>Auto-send later</option>
+      </select>
+      <div class="dialog-footer">
+        <button type="button" class="primary" id="settings-save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="channels-dialog">
+    <form method="dialog" class="dialog-card">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">Teams sync</p>
+          <h2>Choose channels</h2>
+        </div>
+        <button class="ghost small icon-action" value="cancel" title="Close">×</button>
+      </div>
+      <input id="channel-search" class="input" placeholder="Search teams or channels">
+      <div class="list" id="channel-picker-list"></div>
+    </form>
+  </dialog>
+
+  <dialog id="email-dialog">
+    <form method="dialog" class="dialog-card">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">Outlook</p>
+          <h2>New email</h2>
+        </div>
+        <button class="ghost small icon-action" value="cancel" title="Close">×</button>
+      </div>
+      <label class="label" for="email-to">To</label>
+      <input id="email-to" class="input" placeholder="person@example.com">
+      <label class="label" for="email-subject">Subject</label>
+      <input id="email-subject" class="input" placeholder="Subject">
+      <label class="label" for="email-body">Message</label>
+      <textarea id="email-body" class="textarea" rows="9" placeholder="Write your email..."></textarea>
+      <div class="reply-actions">
+        <button type="button" class="ghost" id="email-rewrite">Rewrite with AI</button>
+        <span id="email-status" class="muted"></span>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="ghost" id="email-cancel">Cancel</button>
+        <button type="button" class="primary" id="email-send">Send email</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="mail-view-dialog">
+    <form method="dialog" class="dialog-card mail-reader">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">Outlook</p>
+          <h2 id="mail-view-subject">Email</h2>
+        </div>
+        <button class="ghost small icon-action" value="cancel" title="Close">×</button>
+      </div>
+      <div class="item-subtitle" id="mail-view-meta"></div>
+      <div class="mail-body" id="mail-view-body"></div>
+      <div class="dialog-footer">
+        <button type="button" class="ghost" id="mail-view-reply">Reply</button>
+        <button type="button" class="ghost" id="mail-view-reply-all">Reply All</button>
+        <button type="button" class="ghost" id="mail-view-forward">Forward</button>
+        <button type="button" class="ghost" id="mail-view-open-web">Open in Outlook</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="chat-dialog">
+    <form method="dialog" class="dialog-card">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">Teams</p>
+          <h2 id="chat-title">Send chat</h2>
+        </div>
+        <button class="ghost small icon-action" value="cancel" title="Close">×</button>
+      </div>
+      <label class="label" for="chat-to">To</label>
+      <input id="chat-to" class="input" placeholder="person@example.com">
+      <label class="label" for="chat-body">Message</label>
+      <textarea id="chat-body" class="textarea" rows="7" placeholder="Write your Teams message..."></textarea>
+      <div class="reply-actions">
+        <button type="button" class="ghost" id="chat-rewrite">Rewrite with AI</button>
+        <span id="chat-status" class="muted"></span>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="ghost" id="chat-cancel">Cancel</button>
+        <button type="button" class="primary" id="chat-send">Send chat</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

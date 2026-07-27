@@ -1,0 +1,1476 @@
+const state = {
+  config: null,
+  outlook: [],
+  emailSuggestions: {},
+  teams: [],
+  channels: [],
+  channelBrowser: [],
+  today: { meetingsToday: [], meetingsTomorrow: [], tasks: [] },
+  people: [],
+  files: [],
+  skills: [],
+  addedSkills: [],
+  shortcuts: [],
+  notes: [],
+  activeChatId: null,
+  selectedChannelMessage: null,
+  reply: null
+};
+
+const $ = selector => document.querySelector(selector);
+const THEMES = [
+  { id: "dark", label: "Dark", icon: "🌙", color: "#1f1f1f" },
+  { id: "light", label: "Light", icon: "☀️", color: "#ffffff" },
+  { id: "purple", label: "Purple", icon: "💜", color: "#8b5cf6" },
+  { id: "green", label: "Green", icon: "💚", color: "#10b981" },
+  { id: "orange", label: "Orange", icon: "🧡", color: "#f97316" },
+  { id: "teal", label: "Teal", icon: "💙", color: "#22d3ee" },
+  { id: "berry", label: "Berry", icon: "🍇", color: "#c026d3" },
+  { id: "cranberry", label: "Cranberry", icon: "🍒", color: "#e11d48" },
+  { id: "midnight", label: "Midnight", icon: "🌌", color: "#2563eb" },
+  { id: "graphite", label: "Graphite", icon: "◩", color: "#71717a" },
+  { id: "system", label: "System", icon: "💻", color: "linear-gradient(135deg, #ffffff 0 50%, #1f1f1f 50% 100%)" }
+];
+const INBOX_ZERO_MESSAGES = [
+  "Inbox Zero Achieved",
+  "Enjoy your empty Inbox",
+  "All clear — nothing needs your attention",
+  "No mail waiting. Nice work.",
+  "Inbox clean sweep complete"
+];
+
+function escapeHtml(value = "") {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+async function openChannelMessage(messageId, teamId, channelId) {
+  const channel = state.channels.find(item => item.teamId === teamId && item.channelId === channelId);
+  const message = channel?.messages?.find(item => item.id === messageId);
+  if (!message) return;
+  state.selectedChannelMessage = message;
+  $("#teams-conversation").innerHTML = `<p class="empty">Loading thread...</p>`;
+  let thread = { root: message, replies: [] };
+  try {
+    thread = await api(`/api/teams/channels/${encodeURIComponent(teamId)}/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}/thread`);
+  } catch {
+    // fall back to cached root message
+  }
+  const messages = [thread.root || message, ...(thread.replies || [])];
+  $("#teams-conversation").innerHTML = `
+    <div class="item">
+      <div class="item-title">
+        <span>${escapeHtml(message.teamName)} / ${escapeHtml(message.channelName)}</span>
+        <span class="time">${timeAgo(message.createdDateTime)}</span>
+      </div>
+      <div class="list compact">
+        ${messages.map(item => `
+          <article class="item">
+            <div class="item-title">
+              <span>${escapeHtml(item.from || "Unknown")}</span>
+              <span class="time">${timeAgo(item.createdDateTime)}</span>
+            </div>
+            <div class="item-preview">${escapeHtml(stripHtml(item.content || ""))}</div>
+          </article>
+        `).join("")}
+      </div>
+      <div class="item-actions">
+        <button class="small primary" id="channel-reply">Reply</button>
+      </div>
+    </div>
+  `;
+}
+function timeAgo(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  const diff = Date.now() - date.getTime();
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  return date.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+function openChannelReply() {
+  const message = state.selectedChannelMessage;
+  if (!message) return;
+  state.reply = { kind: "channel", id: message.id, title: `${message.teamName} / ${message.channelName}`, context: message };
+  $("#reply-kind").textContent = "Channel reply";
+  $("#reply-title").textContent = state.reply.title;
+  $("#reply-context").textContent = `Replying to ${message.from}`;
+  $("#reply-instruction").value = "";
+  $("#reply-body").value = "";
+  $("#compose-status").textContent = "AI Compose is ready.";
+  $("#reply-dialog").showModal();
+}
+
+function toast(message) {
+  const el = $("#toast");
+  el.textContent = message;
+  el.classList.add("show");
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+function applyTheme(theme) {
+  const resolved = theme === "system"
+    ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+    : theme;
+  document.documentElement.dataset.theme = resolved;
+  localStorage.setItem("daily-hub-theme", theme);
+}
+
+function renderThemeMenu() {
+  $("#theme-menu").innerHTML = THEMES.map(theme => `
+    <button class="theme-option" data-theme-choice="${theme.id}">
+      <span class="theme-swatch" style="background:${theme.color}"></span>
+      <span>${theme.icon} ${theme.label}</span>
+    </button>
+  `).join("");
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    headers: {
+      "content-type": "application/json",
+      ...(options.headers || {})
+    }
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+
+async function loadConfig() {
+  state.config = await api("/api/config");
+  $("#outlook-mode").value = state.config.automation.outlook;
+  $("#teams-mode").value = state.config.automation.teams;
+}
+
+async function loadOutlook() {
+  $("#outlook-status").textContent = "Refreshing...";
+  try {
+    const result = await api("/api/outlook/messages");
+    state.outlook = result.data || [];
+    renderOutlook();
+    loadEmailSuggestions();
+    $("#outlook-status").textContent = result.updatedAt ? `Updated ${timeAgo(result.updatedAt)} ago` : "Ready";
+  } catch (error) {
+    $("#outlook-status").textContent = "Error";
+    $("#outlook-list").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function renderOutlook() {
+  const unread = state.outlook.filter(message => !message.isRead).length;
+  $("#outlook-badge").textContent = unread;
+  const todayUnread = $("#today-unread");
+  if (todayUnread) todayUnread.textContent = unread;
+  const emptyMessage = INBOX_ZERO_MESSAGES[Math.floor(Date.now() / 60000) % INBOX_ZERO_MESSAGES.length];
+  $("#outlook-list").innerHTML = state.outlook.length ? state.outlook.map(message => `
+    <article class="item ${message.isRead ? "" : "unread"}" data-outlook-row="${encodeURIComponent(message.id)}">
+      <div class="item-title">
+        <span>${escapeHtml(message.from.name)}</span>
+        <span class="time">${timeAgo(message.receivedDateTime)}</span>
+      </div>
+      <div class="item-subtitle">${escapeHtml(message.subject)}</div>
+      ${renderEmailSuggestion(message)}
+      <div class="item-preview">${escapeHtml(message.preview)}</div>
+      <div class="item-actions">
+        <button class="small primary" data-outlook-reply="${encodeURIComponent(message.id)}">Reply</button>
+        ${message.isRead ? "" : `<button class="small ghost" data-outlook-read="${encodeURIComponent(message.id)}">Mark read</button>`}
+        <button class="small ghost" data-outlook-open="${encodeURIComponent(message.id)}">Open</button>
+        <button class="small ghost" data-outlook-delete="${encodeURIComponent(message.id)}">Delete</button>
+      </div>
+    </article>
+  `).join("") : `<div class="empty inbox-zero"><strong>${escapeHtml(emptyMessage)}</strong><span>🎈</span></div>`;
+}
+
+function renderEmailSuggestion(message) {
+  const suggestion = state.emailSuggestions[message.id];
+  if (!suggestion) return "";
+  return `
+    <div class="recommendation">
+      <span class="recommendation-action">${escapeHtml(suggestion.action || "Review")}</span>
+      <span>${escapeHtml(suggestion.reason || "")}</span>
+      <button class="small ghost icon-action" data-suggestion-teach="${encodeURIComponent(message.id)}" title="Teach why this is wrong">?</button>
+    </div>
+  `;
+}
+
+async function loadEmailSuggestions() {
+  if (!state.outlook.length) {
+    state.emailSuggestions = {};
+    return;
+  }
+  try {
+    const result = await api("/api/outlook/suggestions");
+    state.emailSuggestions = result.suggestions || {};
+    renderOutlook();
+  } catch {
+    // Suggestions are assistive; keep inbox usable if AI fails.
+  }
+}
+
+async function loadTeams() {
+  $("#teams-status").textContent = "Refreshing...";
+  try {
+    const result = await api("/api/teams/chats");
+    state.teams = result.data?.chats || [];
+    state.channels = result.data?.channels || [];
+    renderTeams();
+    $("#teams-status").textContent = result.updatedAt ? `Updated ${timeAgo(result.updatedAt)} ago` : "Ready";
+  } catch (error) {
+    $("#teams-status").textContent = "Error";
+    $("#teams-list").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function renderTeams() {
+  const oneOnOne = state.teams.filter(chat => chat.chatType === "oneOnOne");
+  const otherChats = state.teams.filter(chat => chat.chatType !== "oneOnOne");
+  const renderChat = chat => {
+    const name = chat.topic || chat.members.join(", ") || chat.chatType || "Chat";
+    return `
+      <article class="item" data-chat-id="${escapeHtml(chat.id)}">
+        <div class="item-title">
+          <span>${chat.pinned ? "📌 " : ""}${escapeHtml(name)}</span>
+          <span class="time">${timeAgo(chat.lastUpdatedDateTime)}</span>
+        </div>
+        <div class="item-preview">${escapeHtml(stripHtml(chat.preview))}</div>
+        <div class="item-actions">
+          <button class="small ghost icon-action" data-chat-pin="${escapeHtml(chat.id)}" data-pin-action="${chat.pinned ? "unpin" : "pin"}" title="${chat.pinned ? "Unpin" : "Pin"}">📌</button>
+        </div>
+      </article>
+    `;
+  };
+  $("#teams-list").innerHTML = state.teams.length ? `
+    ${oneOnOne.length ? `<h3 class="section-title">1:1 chats</h3>${oneOnOne.map(renderChat).join("")}` : ""}
+    ${otherChats.length ? `<h3 class="section-title">Other chats</h3>${otherChats.map(renderChat).join("")}` : ""}
+  ` : `<p class="empty">No recent chats returned.</p>`;
+  $("#channels-list").innerHTML = state.channels.length ? state.channels.map(channel => `
+    <article class="item">
+      <div class="item-title">
+        <span>${escapeHtml(channel.teamName)} / ${escapeHtml(channel.channelName)}</span>
+      </div>
+      ${(channel.messages || []).slice(0, 3).map(message => `
+        <button class="channel-summary" data-channel-message="${escapeHtml(message.id)}" data-team-id="${escapeHtml(message.teamId)}" data-channel-id="${escapeHtml(message.channelId)}">
+          <strong>${escapeHtml(message.from)}</strong>
+          <span>${escapeHtml(stripHtml(message.content)).slice(0, 90)}</span>
+          <small>${timeAgo(message.createdDateTime)}</small>
+        </button>
+      `).join("") || `<div class="item-preview">${escapeHtml(channel.error || "No recent posts")}</div>`}
+    </article>
+  `).join("") : `<p class="empty">No followed channels. Click Channels to choose.</p>`;
+}
+
+function stripHtml(value = "") {
+  const div = document.createElement("div");
+  div.innerHTML = value;
+  div.querySelectorAll("style, script, head, meta, title, link").forEach(node => node.remove());
+  return div.textContent || div.innerText || "";
+}
+
+function formatTeamsOutbound(value = "") {
+  return String(value || "").replace(/\r?\n/g, "<br>");
+}
+
+function cleanForwardedText(value = "") {
+  return stripHtml(value)
+    .replace(/@font-face\s*\{[\s\S]*?\}/gi, "")
+    .replace(/(?:p|li|div|span|body|table|td|tr|a)\.[A-Za-z0-9_-]+[\s\S]*?\{[\s\S]*?\}/g, "")
+    .replace(/mso-[^;\n]+;?/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+async function openChat(chatId) {
+  state.activeChatId = chatId;
+  const panel = $("#teams-conversation");
+  const chat = state.teams.find(item => item.id === chatId);
+  if (chat?.directEmail) {
+    panel.innerHTML = `
+      <article class="item">
+        <div class="item-title"><span>${escapeHtml(chat.topic || chat.directEmail)}</span></div>
+        <div class="item-preview">Send a 1:1 Teams message to ${escapeHtml(chat.directEmail)}.</div>
+        <div class="item-actions">
+          <button class="small primary" id="teams-reply">Message</button>
+        </div>
+      </article>
+    `;
+    return;
+  }
+  panel.innerHTML = `<p class="empty">Loading messages...</p>`;
+  try {
+    const result = await api(`/api/teams/chats/${encodeURIComponent(chatId)}/messages`);
+    const messages = result.data || [];
+    panel.innerHTML = `
+      <div class="list">
+        ${messages.map(message => `
+          <article class="item">
+            <div class="item-title">
+              <span>${escapeHtml(message.from)}</span>
+              <span class="time">${timeAgo(message.createdDateTime)}</span>
+            </div>
+            <div class="item-preview">${escapeHtml(stripHtml(message.content))}</div>
+          </article>
+        `).join("")}
+      </div>
+      <div class="item-actions">
+        <button class="small primary" id="teams-reply">Reply</button>
+      </div>
+    `;
+  } catch (error) {
+    panel.innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+async function loadFiles() {
+  try {
+    const result = await api("/api/files/recent");
+    state.files = result.data || [];
+    const todayFiles = $("#today-files");
+    if (todayFiles) todayFiles.textContent = state.files.length;
+    $("#files-list").innerHTML = state.files.length ? state.files.map(file => `
+      <a class="item" href="${escapeHtml(file.webUrl || `file:///${(file.path || "").replaceAll("\\", "/")}`)}" target="_blank" rel="noreferrer">
+        <div class="item-title">
+          <span>${file.pinned ? "📌 " : ""}${officeIcon(file)} ${escapeHtml(file.name)}</span>
+          <span class="time">${timeAgo(file.lastModifiedDateTime)}</span>
+        </div>
+        <div class="item-subtitle">${escapeHtml(file.source || file.type || "")}${file.context ? ` · ${escapeHtml(file.context)}` : ""}</div>
+        <div class="item-actions" onclick="event.preventDefault();event.stopPropagation();">
+          <button class="small ghost icon-action" data-file-pref="${escapeHtml(file.key)}" data-file-action="${file.pinned ? "unpin" : "pin"}" title="${file.pinned ? "Unpin" : "Pin"}">📌</button>
+          <button class="small ghost icon-action" data-file-pref="${escapeHtml(file.key)}" data-file-action="hide" title="Hide">×</button>
+        </div>
+      </a>
+    `).join("") : `<p class="empty">No recent files returned.</p>`;
+  } catch (error) {
+    $("#files-list").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+
+  function officeIcon(file) {
+    const ext = String(file.type || file.name?.split(".").pop() || "").toLowerCase();
+    if (["doc", "docx"].includes(ext)) return '<span class="office-icon word">W</span>';
+    if (["ppt", "pptx"].includes(ext)) return '<span class="office-icon powerpoint">P</span>';
+    if (["xls", "xlsx", "xlsm"].includes(ext)) return '<span class="office-icon excel">X</span>';
+    if (file.webUrl) return '<span class="office-icon link">↗</span>';
+    return '<span class="office-icon file">•</span>';
+  }
+}
+
+async function loadPeople() {
+  try {
+    const result = await api("/api/people");
+    state.people = result.data || [];
+    const todayPeople = $("#today-people");
+    if (todayPeople) todayPeople.textContent = state.people.length;
+    renderPeople();
+  } catch (error) {
+    $("#people-list").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+async function loadToday() {
+  try {
+    const result = await api("/api/today");
+    state.today = result.data || {};
+    renderToday();
+  } catch (error) {
+    $("#today-meetings").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function renderToday() {
+  const meetingItem = meeting => `
+    <article class="item ${meeting.hasConflict ? "conflict" : ""}">
+      <div class="item-title">
+        <span>${meeting.hasConflict ? "⚠️ " : ""}${escapeHtml(meeting.subject)}</span>
+        <span class="time">${meeting.isAllDay ? "All day" : formatEventTime(meeting.start)}</span>
+      </div>
+      <div class="item-subtitle">${escapeHtml(meeting.hasConflict ? "Conflict · " : "")}${escapeHtml(meeting.location || meeting.organizer || meeting.showAs || "")}</div>
+      <div class="item-actions">
+        ${meeting.onlineMeetingUrl ? `<a class="small ghost" href="${escapeHtml(meeting.onlineMeetingUrl)}" target="_blank" rel="noreferrer">Join</a>` : ""}
+        ${meeting.onlineMeetingUrl || meeting.webLink ? `<a class="small ghost" href="${escapeHtml(meeting.webLink || meeting.onlineMeetingUrl)}" target="_blank" rel="noreferrer">Chat</a>` : ""}
+        ${meeting.webLink ? `<a class="small ghost" href="${escapeHtml(meeting.webLink)}" target="_blank" rel="noreferrer">Open</a>` : ""}
+      </div>
+    </article>
+  `;
+  $("#today-meetings").innerHTML = state.today.meetingsToday?.length
+    ? state.today.meetingsToday.map(meetingItem).join("")
+    : `<p class="empty">${escapeHtml(state.today.meetingsTodayError || "No meetings today.")}</p>`;
+  $("#tomorrow-meetings").innerHTML = state.today.tomorrowPrep?.length
+    ? state.today.tomorrowPrep.map(prep => `
+      <article class="item">
+        <div class="item-title"><span>${escapeHtml(prep.subject)}</span></div>
+        <ul class="prep-list">
+          ${(prep.bullets || []).map(bullet => `<li>${escapeHtml(bullet)}</li>`).join("")}
+        </ul>
+      </article>
+    `).join("")
+    : `<p class="empty">${escapeHtml(state.today.meetingsTomorrowError || "No prep needed for tomorrow.")}</p>`;
+  $("#tasks-list").innerHTML = state.today.tasks?.length ? state.today.tasks.map(task => `
+    <article class="item">
+      <div class="item-title">
+        <span class="${task.completed ? "task-done" : ""}">${escapeHtml(task.title)}</span>
+      </div>
+      <div class="item-actions">
+        <button class="small ghost" data-task-toggle="${escapeHtml(task.id)}">${task.completed ? "Reopen" : "Done"}</button>
+        <button class="small ghost" data-task-delete="${escapeHtml(task.id)}">Delete</button>
+      </div>
+    </article>
+  `).join("") : `<p class="empty">No tasks yet.</p>`;
+}
+
+function formatEventTime(eventDateTime) {
+  const value = eventDateTime?.dateTime;
+  if (!value) return "";
+  const suffix = eventDateTime.timeZone === "UTC" && !/[zZ]|[+-]\d\d:\d\d$/.test(value) ? "Z" : "";
+  return new Date(`${value}${suffix}`).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+async function addTask() {
+  const title = $("#task-title").value.trim();
+  if (!title) return;
+  const result = await api("/api/tasks", { method: "POST", body: JSON.stringify({ title }) });
+  state.today.tasks = result.data || [];
+  $("#task-title").value = "";
+  renderToday();
+}
+
+function renderPeople() {
+  const q = ($("#people-filter").value || "").toLowerCase();
+  const people = state.people
+    .map((person, index) => ({ ...person, index }))
+    .filter(person => {
+      const haystack = `${person.displayName} ${person.email} ${person.jobTitle} ${person.department}`.toLowerCase();
+      return !q || haystack.includes(q);
+    });
+  $("#people-list").innerHTML = people.map(person => `
+    <article class="item" draggable="true" data-reorder-kind="people" data-reorder-id="${escapeHtml(person.id)}">
+      <div class="item-title">
+        <span><span class="item-drag">☰</span>${escapeHtml(person.displayName)}</span>
+      </div>
+      <div class="item-subtitle">${escapeHtml(person.jobTitle || person.department || person.email)}</div>
+      <div class="item-actions">
+        ${person.email ? `<button class="small ghost" data-person-email="${escapeHtml(person.email)}" data-person-name="${escapeHtml(person.displayName)}">Email</button>` : ""}
+        ${person.email ? `<button class="small ghost" data-person-chat="${escapeHtml(person.email)}" data-person-name="${escapeHtml(person.displayName)}">Chat</button>` : ""}
+      </div>
+    </article>
+  `).join("") || `<p class="empty">No people match.</p>`;
+}
+
+async function loadSkills() {
+  try {
+    const result = await api("/api/skills");
+    state.skills = result.data || [];
+    const todaySkills = $("#today-skills");
+    if (todaySkills) todaySkills.textContent = state.skills.length;
+    renderSkills();
+  } catch (error) {
+    $("#skills-list").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+async function loadShortcuts() {
+  const result = await api("/api/shortcuts");
+  state.shortcuts = result.data || [];
+  renderShortcuts();
+}
+
+function renderShortcuts() {
+  $("#shortcuts-list").innerHTML = state.shortcuts.map((shortcut, index) => `
+    <article class="item" draggable="true" data-reorder-kind="shortcuts" data-reorder-id="${escapeHtml(shortcut.id)}">
+      <div class="item-title">
+        <span><span class="item-drag">☰</span>${shortcut.iconData ? `<img class="shortcut-icon-img" src="${escapeHtml(shortcut.iconData)}" alt="">` : `<span class="shortcut-icon">${escapeHtml(shortcut.icon || "🔗")}</span>`} ${escapeHtml(shortcut.name)}</span>
+      </div>
+      <div class="item-actions">
+        <button class="small primary" data-shortcut-open="${escapeHtml(shortcut.id)}">Open</button>
+        <button class="small ghost" data-shortcut-edit="${escapeHtml(shortcut.id)}">Edit</button>
+        <button class="small ghost" data-shortcut-delete="${escapeHtml(shortcut.id)}">Remove</button>
+      </div>
+    </article>
+  `).join("") || `<p class="empty">No shortcuts yet.</p>`;
+}
+
+async function addShortcut() {
+  const name = $("#shortcut-name").value.trim();
+  const target = $("#shortcut-target").value.trim();
+  if (!name || !target) return toast("Add both a name and target.");
+  const result = await api("/api/shortcuts", {
+    method: "POST",
+    body: JSON.stringify({ name, target })
+  });
+  state.shortcuts = result.data || [];
+  $("#shortcut-name").value = "";
+  $("#shortcut-target").value = "";
+  renderShortcuts();
+}
+
+async function editShortcut(id) {
+  const shortcut = state.shortcuts.find(item => item.id === id);
+  if (!shortcut) return;
+  const name = prompt("Shortcut name", shortcut.name);
+  if (name === null) return;
+  const target = prompt("Shortcut target", shortcut.target);
+  if (target === null) return;
+  const result = await api(`/api/shortcuts/${encodeURIComponent(id)}/update`, {
+    method: "POST",
+    body: JSON.stringify({ name, target })
+  });
+  state.shortcuts = result.data || [];
+  renderShortcuts();
+}
+
+async function browseShortcut() {
+  $("#shortcut-file-picker").click();
+}
+
+async function waitForShortcutBrowse(id) {
+  const deadline = Date.now() + 5 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 800));
+    const result = await api(`/api/shortcuts/browse/${encodeURIComponent(id)}`);
+    if (!result.pending) return result;
+  }
+  return { cancelled: true };
+}
+
+async function moveShortcut(id, direction) {
+  const result = await api(`/api/shortcuts/${encodeURIComponent(id)}/move`, {
+    method: "POST",
+    body: JSON.stringify({ direction })
+  });
+  state.shortcuts = result.data || [];
+  renderShortcuts();
+}
+
+async function movePerson(id, direction) {
+  const result = await api(`/api/people/${encodeURIComponent(id)}/move`, {
+    method: "POST",
+    body: JSON.stringify({ direction })
+  });
+  state.people = result.data || [];
+  renderPeople();
+}
+
+async function loadNotes() {
+  const result = await api("/api/notes");
+  state.notes = result.data || [];
+  renderNotes();
+}
+
+function renderNotes() {
+  $("#notes-list").innerHTML = state.notes.map(note => `
+    <article class="item">
+      <div class="item-preview">${escapeHtml(note.text)}</div>
+      <textarea class="textarea note-edit hidden" rows="3">${escapeHtml(note.text)}</textarea>
+      <div class="item-actions">
+        <button class="small ghost" data-note-edit="${escapeHtml(note.id)}">Edit</button>
+        <button class="small ghost hidden" data-note-save="${escapeHtml(note.id)}">Save</button>
+        <button class="small ghost" data-note-delete="${escapeHtml(note.id)}">Delete</button>
+      </div>
+    </article>
+  `).join("") || `<p class="empty">No notes yet.</p>`;
+}
+
+async function addNote() {
+  const text = $("#note-text").value.trim();
+  if (!text) return;
+  const result = await api("/api/notes", {
+    method: "POST",
+    body: JSON.stringify({ text })
+  });
+  state.notes = result.data || [];
+  $("#note-text").value = "";
+  renderNotes();
+}
+
+function renderSkills() {
+  const q = ($("#skill-filter").value || "").toLowerCase();
+  const added = new Set(state.addedSkills);
+  const available = state.skills.filter(skill =>
+    !added.has(skill.name) &&
+    (!q || skill.name.toLowerCase().includes(q) || skill.description.toLowerCase().includes(q))
+  );
+  $("#skill-picker").innerHTML = available.map(skill => `<option value="${escapeHtml(skill.name)}">/${escapeHtml(skill.name)} (${escapeHtml(skill.source)})</option>`).join("");
+  const tiles = state.addedSkills
+    .map(name => state.skills.find(skill => skill.name === name))
+    .filter(Boolean);
+  $("#skills-list").innerHTML = tiles.length ? tiles.map(skill => `
+    <article class="tile skill-tile skill-card" data-skill="${escapeHtml(skill.name)}" draggable="true" data-reorder-kind="skills" data-reorder-id="${escapeHtml(skill.name)}">
+      <div class="tile-header">
+        <div>
+          <h2><span class="item-drag">☰</span>${escapeHtml(skillDisplayName(skill.name))}</h2>
+          <p>${escapeHtml(skill.source)}</p>
+        </div>
+        <button class="ghost small icon-action" data-skill-remove="${escapeHtml(skill.name)}" title="Remove">×</button>
+      </div>
+      <div class="tile-body">
+        <div class="item-preview">${escapeHtml(skill.description)}</div>
+        <label class="label">Runtime</label>
+        <select class="input skill-runtime">
+          <option value="copilot">Launch in Copilot CLI</option>
+          <option value="scout">Prepare Scout invocation</option>
+        </select>
+        <label class="label">Optional file path</label>
+        <input class="input skill-file" placeholder="C:\\path\\to\\file.docx">
+        <label class="label">Optional context</label>
+        <textarea class="textarea skill-context" rows="3" placeholder="What should the skill do?"></textarea>
+        <div class="item-actions">
+          <button class="small primary" data-skill-launch="${escapeHtml(skill.name)}">Launch</button>
+        </div>
+      </div>
+    </article>
+  `).join("") : `<p class="empty">No skill tiles yet. Choose a skill above and click Add skill tile.</p>`;
+}
+
+function skillDisplayName(name = "") {
+  return String(name)
+    .replace(/^\/+/, "")
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map(word => {
+      const lower = word.toLowerCase();
+      if (["ai", "qa", "qcu", "mbr", "nda", "pptx", "docx", "xlsx", "crm", "fr"].includes(lower)) return lower.toUpperCase();
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(" ");
+}
+
+function loadAddedSkills() {
+  state.addedSkills = JSON.parse(localStorage.getItem("daily-hub-added-skill-tiles") || "[]");
+}
+
+function saveAddedSkills() {
+  localStorage.setItem("daily-hub-added-skill-tiles", JSON.stringify(state.addedSkills));
+}
+
+function addSkillTile() {
+  const name = $("#skill-picker").value;
+  if (!name || state.addedSkills.includes(name)) return;
+  state.addedSkills.push(name);
+  saveAddedSkills();
+  renderSkills();
+}
+
+function removeSkillTile(name) {
+  state.addedSkills = state.addedSkills.filter(item => item !== name);
+  saveAddedSkills();
+  renderSkills();
+}
+
+async function openOutlookReply(id) {
+  const message = state.outlook.find(item => item.id === id) || await api(`/api/outlook/messages/${encodeURIComponent(id)}`);
+  state.reply = { kind: "outlook", id, title: message.subject, context: message };
+  $("#reply-kind").textContent = "Outlook reply";
+  $("#reply-title").textContent = message.subject || "Reply";
+  $("#reply-context").textContent = `To ${message.from?.name || message.from?.address || "sender"}`;
+  $("#reply-instruction").value = "";
+  $("#reply-body").value = "";
+  $("#compose-status").textContent = state.config?.automation?.outlook === "suggest" ? "AI Compose is ready." : "";
+  $("#reply-dialog").showModal();
+}
+
+async function openTeamsReply() {
+  if (!state.activeChatId) return;
+  const chat = state.teams.find(item => item.id === state.activeChatId);
+  state.reply = {
+    kind: chat?.directEmail ? "direct" : "teams",
+    id: state.activeChatId,
+    title: chat?.topic || chat?.members?.join(", ") || "Teams chat",
+    context: chat
+  };
+  $("#reply-kind").textContent = "Teams reply";
+  $("#reply-title").textContent = state.reply.title;
+  $("#reply-context").textContent = "Reply in the selected Teams chat.";
+  $("#reply-instruction").value = "";
+  $("#reply-body").value = "";
+  $("#compose-status").textContent = state.config?.automation?.teams === "suggest" ? "AI Compose is ready." : "";
+  $("#reply-dialog").showModal();
+}
+
+async function composeReply() {
+  if (!state.reply) return;
+  const button = $("#ai-compose");
+  button.disabled = true;
+  $("#compose-status").textContent = "Composing...";
+  try {
+    const path = state.reply.kind === "outlook"
+      ? `/api/outlook/messages/${encodeURIComponent(state.reply.id)}/compose`
+      : state.reply.kind === "channel"
+        ? "/api/ai/rewrite"
+        : `/api/teams/chats/${encodeURIComponent(state.reply.id)}/compose`;
+    const result = await api(path, {
+      method: "POST",
+      body: JSON.stringify(state.reply.kind === "channel"
+        ? {
+            kind: "teams",
+            text: `Reply to ${state.reply.context.from}: ${stripHtml(state.reply.context.content)}`,
+            instruction: $("#reply-instruction").value || "Write a concise reply to this channel message."
+          }
+        : { instruction: $("#reply-instruction").value })
+    });
+    $("#reply-body").value = result.draft || "";
+    $("#compose-status").textContent = "Review and edit before sending.";
+  } catch (error) {
+    $("#compose-status").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function sendReply() {
+  if (!state.reply) return;
+  const content = $("#reply-body").value.trim();
+  if (!content) {
+    toast("Write or compose a reply first.");
+    return;
+  }
+
+  const path = state.reply.kind === "outlook"
+    ? `/api/outlook/messages/${encodeURIComponent(state.reply.id)}/reply`
+    : state.reply.kind === "channel"
+      ? "/api/teams/channel-reply"
+      : state.reply.kind === "direct"
+        ? "/api/teams/direct-send"
+      : `/api/teams/chats/${encodeURIComponent(state.reply.id)}/send`;
+  const body = state.reply.kind === "outlook"
+    ? { comment: content }
+    : state.reply.kind === "channel"
+      ? {
+          teamId: state.reply.context.teamId,
+          channelId: state.reply.context.channelId,
+          messageId: state.reply.context.id,
+          content: formatTeamsOutbound(content)
+        }
+      : state.reply.kind === "direct"
+        ? { email: state.reply.context.directEmail, content: formatTeamsOutbound(content) }
+      : { content: formatTeamsOutbound(content) };
+  await api(path, { method: "POST", body: JSON.stringify(body) });
+  $("#reply-dialog").close();
+  toast("Reply sent.");
+  if (state.reply.kind === "outlook") loadOutlook();
+  if (state.reply.kind === "teams") openChat(state.reply.id);
+  if (state.reply.kind === "direct") loadTeams();
+  if (state.reply.kind === "channel") loadTeams();
+}
+
+function openEmailModal(to = "", name = "") {
+  $("#email-to").value = to;
+  $("#email-subject").value = "";
+  $("#email-body").value = "";
+  $("#email-status").textContent = name ? `Composing to ${name}` : "";
+  $("#email-dialog").showModal();
+}
+
+function openEmailReplyAll(message) {
+  const recipients = new Set();
+  const fromAddress = message.from?.address;
+  if (fromAddress) recipients.add(fromAddress);
+  for (const recipient of [...(message.toRecipients || []), ...(message.ccRecipients || [])]) {
+    const address = recipient.emailAddress?.address;
+    if (address) recipients.add(address);
+  }
+  $("#email-to").value = [...recipients].join("; ");
+  $("#email-subject").value = `Re: ${message.subject || ""}`.replace(/^Re:\s*Re:\s*/i, "Re: ");
+  $("#email-body").value = "";
+  $("#email-status").textContent = "Reply all draft. Review recipients before sending.";
+  $("#email-dialog").showModal();
+}
+
+function openEmailForward(message) {
+  const body = cleanForwardedText(message.body?.content || message.preview || "");
+  $("#email-to").value = "";
+  $("#email-subject").value = `Fwd: ${message.subject || ""}`.replace(/^Fwd:\s*Fwd:\s*/i, "Fwd: ");
+  $("#email-body").value = `\n\n---------- Forwarded message ---------\nFrom: ${message.from?.name || message.from?.address || ""}\nDate: ${message.receivedDateTime ? new Date(message.receivedDateTime).toLocaleString() : ""}\nSubject: ${message.subject || ""}\n\n${body}`;
+  $("#email-status").textContent = "Forward draft. Add recipients before sending.";
+  $("#email-dialog").showModal();
+}
+
+async function sendNewEmail() {
+  const button = $("#email-send");
+  const payload = {
+    to: $("#email-to").value.trim(),
+    subject: $("#email-subject").value.trim(),
+    body: $("#email-body").value.trim()
+  };
+  if (!payload.to || !payload.body) return toast("Add a recipient and message.");
+  $("#email-status").textContent = "Sending...";
+  button.disabled = true;
+  try {
+    await api("/api/outlook/send", { method: "POST", body: JSON.stringify(payload) });
+    $("#email-dialog").close();
+    toast("Email sent.");
+  } catch (error) {
+    $("#email-status").textContent = `Send failed: ${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function openChatModal(email = "", name = "") {
+  $("#chat-to").value = email;
+  $("#chat-title").textContent = name ? `Chat with ${name}` : "Send chat";
+  $("#chat-body").value = "";
+  $("#chat-status").textContent = "";
+  $("#chat-dialog").showModal();
+}
+
+async function sendDirectChat() {
+  const email = $("#chat-to").value.trim();
+  const content = $("#chat-body").value.trim();
+  if (!email || !content) return toast("Add a recipient and message.");
+  $("#chat-status").textContent = "Sending...";
+  await api("/api/teams/direct-send", { method: "POST", body: JSON.stringify({ email, content: formatTeamsOutbound(content) }) });
+  $("#chat-dialog").close();
+  toast("Teams message sent.");
+  loadTeams();
+}
+
+async function quickComposeTeams() {
+  const intent = $("#teams-quick").value.trim();
+  if (!intent) return;
+  $("#teams-status").textContent = "Composing...";
+  try {
+    const result = await api("/api/teams/quick-compose", {
+      method: "POST",
+      body: JSON.stringify({ intent })
+    });
+    openChatModal(result.person.email, result.person.displayName);
+    $("#chat-body").value = result.draft || "";
+    $("#chat-status").textContent = "Review before sending.";
+  } catch (error) {
+    $("#teams-status").textContent = "Error";
+    toast(error.message);
+  }
+}
+
+async function rewriteCompose(kind) {
+  const bodyEl = kind === "teams" ? $("#chat-body") : $("#email-body");
+  const statusEl = kind === "teams" ? $("#chat-status") : $("#email-status");
+  const text = bodyEl.value.trim();
+  if (!text) return toast("Write a draft first.");
+  statusEl.textContent = "Rewriting...";
+  try {
+    const result = await api("/api/ai/rewrite", { method: "POST", body: JSON.stringify({ kind, text }) });
+    bodyEl.value = result.draft || text;
+    statusEl.textContent = "Review before sending.";
+  } catch (error) {
+    statusEl.textContent = error.message;
+  }
+}
+
+async function markRead(id) {
+  await api(`/api/outlook/messages/${encodeURIComponent(id)}/read`, { method: "POST", body: "{}" });
+  toast("Marked read.");
+  loadOutlook();
+}
+
+async function deleteMail(id) {
+  if (!confirm("Move this message to Deleted Items?")) return;
+  await api(`/api/outlook/messages/${encodeURIComponent(id)}/delete`, { method: "POST", body: "{}" });
+  toast("Deleted.");
+  loadOutlook();
+}
+
+async function teachEmailSuggestion(id) {
+  const message = state.outlook.find(item => item.id === id);
+  const suggestion = state.emailSuggestions[id];
+  if (!message || !suggestion) return;
+  const reason = prompt(`Why was "${suggestion.action}" wrong for this email?`);
+  if (!reason) return;
+  await api("/api/outlook/suggestions/feedback", {
+    method: "POST",
+    body: JSON.stringify({
+      id,
+      subject: message.subject,
+      action: suggestion.action,
+      reason
+    })
+  });
+  toast("Feedback saved. Future recommendations will use it.");
+  delete state.emailSuggestions[id];
+  renderOutlook();
+}
+
+async function updateFilePref(key, action) {
+  await api("/api/files/prefs", {
+    method: "POST",
+    body: JSON.stringify({ key, action })
+  });
+  toast(action === "hide" ? "Hidden from Recent Files." : "Recent Files updated.");
+  loadFiles();
+}
+
+async function openMail(id) {
+  $("#mail-view-subject").textContent = "Loading email...";
+  $("#mail-view-meta").textContent = "";
+  $("#mail-view-body").innerHTML = `<p class="empty">Loading...</p>`;
+  $("#mail-view-dialog").showModal();
+  try {
+    const message = await api(`/api/outlook/messages/${encodeURIComponent(id)}`);
+    state.openMail = message;
+    const body = message.body?.content || message.preview || "";
+    $("#mail-view-subject").textContent = message.subject || "(no subject)";
+    $("#mail-view-meta").textContent = `${message.from?.name || message.from?.address || "Unknown"} · ${new Date(message.receivedDateTime).toLocaleString()}`;
+    $("#mail-view-body").innerHTML = message.body?.contentType === "html" ? body : `<pre>${escapeHtml(body)}</pre>`;
+  } catch (error) {
+    $("#mail-view-subject").textContent = "Email failed to open";
+    $("#mail-view-body").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+async function saveSettings() {
+  state.config = await api("/api/config/automation", {
+    method: "POST",
+    body: JSON.stringify({
+      outlook: $("#outlook-mode").value,
+      teams: $("#teams-mode").value,
+      allowAutoSend: false
+    })
+  });
+  $("#settings-dialog").close();
+  toast("Automation settings saved.");
+}
+
+function switchView(view) {
+  $("#dashboard-view").classList.toggle("hidden", view !== "dashboard");
+  $("#skills-view").classList.toggle("hidden", view !== "skills");
+  localStorage.setItem("daily-hub-view", view);
+}
+
+async function launchSkill(skillName, card) {
+  const runtime = card.querySelector(".skill-runtime")?.value || "copilot";
+  const filePath = card.querySelector(".skill-file")?.value.trim() || "";
+  const context = card.querySelector(".skill-context")?.value.trim() || "";
+  const result = await api("/api/skills/launch", {
+    method: "POST",
+    body: JSON.stringify({ runtime, skill: skillName, filePath, context })
+  });
+  if (runtime === "scout") {
+    toast(`Copied Scout invocation: ${result.invocation}`);
+  } else {
+    toast(`Launched /${skillName} in Copilot CLI.`);
+  }
+}
+
+function connectEvents() {
+  const events = new EventSource("/api/events");
+  events.addEventListener("update", event => {
+    const data = JSON.parse(event.data);
+    if (data.tile === "outlook") {
+      state.outlook = data.data || [];
+      renderOutlook();
+      toast("Outlook updated.");
+    }
+    if (data.tile === "teams") {
+      state.teams = data.data?.chats || [];
+      state.channels = data.data?.channels || [];
+      renderTeams();
+      toast("Teams updated.");
+    }
+    if (data.tile === "people") {
+      state.people = data.data || [];
+      renderPeople();
+    }
+    if (data.tile === "files") loadFiles();
+    if (data.tile === "skills") loadSkills();
+  });
+}
+
+function bindEvents() {
+  $("#refresh-all").addEventListener("click", loadAll);
+  $("#dashboard-reset").addEventListener("click", () => {
+    if (!confirm("Reset Dashboard tile positions and sizes? Skills layout will not change.")) return;
+    localStorage.removeItem("daily-hub-dashboard-freeform-layout");
+    localStorage.removeItem("daily-hub-dashboard-collapsed-tiles");
+    location.reload();
+  });
+  $("#theme-toggle").addEventListener("click", () => {
+    $("#theme-menu").classList.toggle("hidden");
+  });
+  renderThemeMenu();
+  $("#settings-open").addEventListener("click", () => $("#settings-dialog").showModal());
+  $("#settings-save").addEventListener("click", saveSettings);
+  $("#email-new").addEventListener("click", () => openEmailModal());
+  $("#email-send").addEventListener("click", sendNewEmail);
+  $("#email-cancel").addEventListener("click", () => $("#email-dialog").close());
+  $("#email-rewrite").addEventListener("click", () => rewriteCompose("email"));
+  $("#mail-view-reply").addEventListener("click", () => {
+    if (!state.openMail) return;
+    $("#mail-view-dialog").close();
+    openOutlookReply(state.openMail.id);
+  });
+  $("#mail-view-reply-all").addEventListener("click", () => {
+    if (!state.openMail) return;
+    $("#mail-view-dialog").close();
+    openEmailReplyAll(state.openMail);
+  });
+  $("#mail-view-forward").addEventListener("click", () => {
+    if (!state.openMail) return;
+    $("#mail-view-dialog").close();
+    openEmailForward(state.openMail);
+  });
+  $("#mail-view-open-web").addEventListener("click", () => {
+    if (state.openMail?.webLink) window.open(state.openMail.webLink, "_blank", "noopener,noreferrer");
+  });
+  $("#chat-send").addEventListener("click", sendDirectChat);
+  $("#chat-cancel").addEventListener("click", () => $("#chat-dialog").close());
+  $("#chat-rewrite").addEventListener("click", () => rewriteCompose("teams"));
+  $("#teams-quick-compose").addEventListener("click", quickComposeTeams);
+  $("#teams-quick").addEventListener("keydown", event => {
+    if (event.key === "Enter") quickComposeTeams();
+  });
+  $("#task-add").addEventListener("click", addTask);
+  $("#channels-open").addEventListener("click", openChannelPicker);
+  $("#channel-search").addEventListener("input", renderChannelBrowser);
+  $("#shortcut-add").addEventListener("click", addShortcut);
+  $("#shortcut-browse").addEventListener("click", browseShortcut);
+  $("#shortcut-file-picker").addEventListener("change", event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    $("#shortcut-name").value = file.name.replace(/\.[^.]+$/, "");
+    $("#shortcut-target").value = file.path || file.name;
+    event.target.value = "";
+  });
+  $("#note-add").addEventListener("click", addNote);
+  $("#ai-compose").addEventListener("click", composeReply);
+  $("#reply-send").addEventListener("click", sendReply);
+  $("#reply-cancel").addEventListener("click", () => $("#reply-dialog").close());
+  $("#skill-filter").addEventListener("input", renderSkills);
+  $("#skill-add").addEventListener("click", addSkillTile);
+  $("#people-filter").addEventListener("input", renderPeople);
+  document.querySelectorAll("[data-view-button]").forEach(button => {
+    button.addEventListener("click", () => switchView(button.dataset.viewButton));
+  });
+  initTileLayout();
+
+  document.addEventListener("click", event => {
+    const refresh = event.target.closest("[data-refresh]")?.dataset.refresh;
+    if (refresh === "outlook") loadOutlook();
+    if (refresh === "teams") loadTeams();
+    if (refresh === "people") loadPeople();
+    if (refresh === "files") loadFiles();
+    if (refresh === "skills") loadSkills();
+
+    const chat = event.target.closest("[data-chat-id]")?.dataset.chatId;
+    if (chat && !event.target.closest("[data-chat-pin]")) openChat(chat);
+
+    const outlookRow = event.target.closest("[data-outlook-row]")?.dataset.outlookRow;
+    if (outlookRow && !event.target.closest("button")) openMail(decodeURIComponent(outlookRow));
+
+    const teachSuggestion = event.target.closest("[data-suggestion-teach]")?.dataset.suggestionTeach;
+    if (teachSuggestion) teachEmailSuggestion(decodeURIComponent(teachSuggestion));
+
+    const chatPin = event.target.closest("[data-chat-pin]");
+    if (chatPin) pinChat(chatPin.dataset.chatPin, chatPin.dataset.pinAction);
+
+    const replyId = event.target.closest("[data-outlook-reply]")?.dataset.outlookReply;
+    if (replyId) openOutlookReply(decodeURIComponent(replyId));
+
+    const readId = event.target.closest("[data-outlook-read]")?.dataset.outlookRead;
+    if (readId) markRead(decodeURIComponent(readId));
+
+    const openId = event.target.closest("[data-outlook-open]")?.dataset.outlookOpen;
+    if (openId) openMail(decodeURIComponent(openId));
+
+    const deleteId = event.target.closest("[data-outlook-delete]")?.dataset.outlookDelete;
+    if (deleteId) deleteMail(decodeURIComponent(deleteId));
+
+    if (event.target.closest("#teams-reply")) openTeamsReply();
+    if (event.target.closest("#channel-reply")) openChannelReply();
+
+    const channelMessage = event.target.closest("[data-channel-message]");
+    if (channelMessage) openChannelMessage(channelMessage.dataset.channelMessage, channelMessage.dataset.teamId, channelMessage.dataset.channelId);
+
+    const skillName = event.target.closest("[data-skill-launch]")?.dataset.skillLaunch;
+    if (skillName) launchSkill(skillName, event.target.closest(".skill-card"));
+
+    const skillRemove = event.target.closest("[data-skill-remove]")?.dataset.skillRemove;
+    if (skillRemove) removeSkillTile(skillRemove);
+
+    const filePref = event.target.closest("[data-file-pref]");
+    if (filePref) updateFilePref(filePref.dataset.filePref, filePref.dataset.fileAction);
+
+    const shortcutOpen = event.target.closest("[data-shortcut-open]")?.dataset.shortcutOpen;
+    if (shortcutOpen) api(`/api/shortcuts/${encodeURIComponent(shortcutOpen)}/open`, { method: "POST", body: "{}" });
+
+    const shortcutDelete = event.target.closest("[data-shortcut-delete]")?.dataset.shortcutDelete;
+    if (shortcutDelete) api(`/api/shortcuts/${encodeURIComponent(shortcutDelete)}/delete`, { method: "POST", body: "{}" }).then(result => {
+      state.shortcuts = result.data || [];
+      renderShortcuts();
+    });
+
+    const shortcutEdit = event.target.closest("[data-shortcut-edit]")?.dataset.shortcutEdit;
+    if (shortcutEdit) editShortcut(shortcutEdit);
+
+    const personEmail = event.target.closest("[data-person-email]");
+    if (personEmail) openEmailModal(personEmail.dataset.personEmail, personEmail.dataset.personName);
+
+    const personChat = event.target.closest("[data-person-chat]");
+    if (personChat) openChatModal(personChat.dataset.personChat, personChat.dataset.personName);
+
+    const noteEdit = event.target.closest("[data-note-edit]");
+    if (noteEdit) {
+      const item = noteEdit.closest(".item");
+      item.querySelector(".item-preview").classList.add("hidden");
+      item.querySelector(".note-edit").classList.remove("hidden");
+      noteEdit.classList.add("hidden");
+      item.querySelector("[data-note-save]").classList.remove("hidden");
+    }
+
+    const noteSave = event.target.closest("[data-note-save]")?.dataset.noteSave;
+    if (noteSave) {
+      const text = event.target.closest(".item").querySelector(".note-edit").value;
+      api(`/api/notes/${encodeURIComponent(noteSave)}/update`, { method: "POST", body: JSON.stringify({ text }) }).then(result => {
+        state.notes = result.data || [];
+        renderNotes();
+      });
+    }
+
+    const noteDelete = event.target.closest("[data-note-delete]")?.dataset.noteDelete;
+    if (noteDelete) api(`/api/notes/${encodeURIComponent(noteDelete)}/delete`, { method: "POST", body: "{}" }).then(result => {
+      state.notes = result.data || [];
+      renderNotes();
+    });
+
+    const taskToggle = event.target.closest("[data-task-toggle]")?.dataset.taskToggle;
+    if (taskToggle) updateTask(taskToggle, "toggle");
+
+    const taskDelete = event.target.closest("[data-task-delete]")?.dataset.taskDelete;
+    if (taskDelete) updateTask(taskDelete, "delete");
+
+    const channelFollow = event.target.closest("[data-channel-follow]");
+    if (channelFollow) toggleChannelFollow(channelFollow);
+
+    const themeChoice = event.target.closest("[data-theme-choice]")?.dataset.themeChoice;
+    if (themeChoice) {
+      applyTheme(themeChoice);
+      $("#theme-menu").classList.add("hidden");
+    }
+
+  });
+
+  document.addEventListener("click", event => {
+    if (!event.target.closest(".theme-picker")) $("#theme-menu").classList.add("hidden");
+  }, true);
+  initItemReorder("shortcuts-list", "shortcuts");
+  initItemReorder("people-list", "people");
+  initItemReorder("skills-list", "skills");
+}
+
+function initItemReorder(listId, kind) {
+  const list = document.getElementById(listId);
+  if (!list) return;
+  list.addEventListener("dragstart", event => {
+    const row = event.target.closest(`[data-reorder-kind="${kind}"]`);
+    if (!row) return;
+    row.classList.add("dragging");
+    event.dataTransfer.setData("text/plain", row.dataset.reorderId);
+  });
+  list.addEventListener("dragend", event => {
+    const row = event.target.closest(`[data-reorder-kind="${kind}"]`);
+    if (row) row.classList.remove("dragging");
+  });
+  list.addEventListener("dragover", event => {
+    event.preventDefault();
+    const dragging = list.querySelector(".dragging");
+    if (!dragging) return;
+    const after = [...list.querySelectorAll(`[data-reorder-kind="${kind}"]:not(.dragging)`)]
+      .find(row => event.clientY < row.getBoundingClientRect().top + row.getBoundingClientRect().height / 2);
+    if (after) list.insertBefore(dragging, after);
+    else list.appendChild(dragging);
+  });
+  list.addEventListener("drop", async event => {
+    event.preventDefault();
+    const order = [...list.querySelectorAll(`[data-reorder-kind="${kind}"]`)].map(row => row.dataset.reorderId);
+    if (kind === "shortcuts") await saveShortcutOrder(order);
+    if (kind === "people") await savePeopleOrder(order);
+    if (kind === "skills") {
+      state.addedSkills = order;
+      saveAddedSkills();
+    }
+  });
+}
+
+async function saveShortcutOrder(order) {
+  state.shortcuts = order.map(id => state.shortcuts.find(item => item.id === id)).filter(Boolean);
+  await api("/api/shortcuts/reorder", { method: "POST", body: JSON.stringify({ order }) });
+}
+
+async function savePeopleOrder(order) {
+  state.people = order.map(id => state.people.find(item => item.id === id)).filter(Boolean);
+  await api("/api/people/reorder", { method: "POST", body: JSON.stringify({ order }) });
+}
+
+async function pinChat(chatId, action) {
+  const result = await api(`/api/teams/chats/${encodeURIComponent(chatId)}/${action}`, { method: "POST", body: "{}" });
+  state.teams = result.data?.chats || [];
+  state.channels = result.data?.channels || [];
+  renderTeams();
+}
+
+async function updateTask(id, action) {
+  const result = await api(`/api/tasks/${encodeURIComponent(id)}/${action}`, { method: "POST", body: "{}" });
+  state.today.tasks = result.data || [];
+  renderToday();
+}
+
+async function openChannelPicker() {
+  $("#channels-dialog").showModal();
+  $("#channel-picker-list").innerHTML = `<p class="empty">Loading channels...</p>`;
+  const result = await api("/api/teams/channels-browser");
+  state.channelBrowser = result.teams || [];
+  renderChannelBrowser();
+}
+
+function renderChannelBrowser() {
+  const q = ($("#channel-search").value || "").toLowerCase();
+  const teams = state.channelBrowser.map(team => {
+    const channels = (team.channels || []).filter(channel => {
+      const haystack = `${team.displayName} ${channel.displayName}`.toLowerCase();
+      return !q || haystack.includes(q);
+    });
+    return { ...team, channels };
+  }).filter(team => team.channels.length || (!q && team.error));
+  $("#channel-picker-list").innerHTML = teams.map(team => `
+    <details class="item channel-team" ${q ? "open" : ""}>
+      <summary class="item-title">
+        <span>${escapeHtml(team.displayName)}</span>
+        <span class="time">${team.channels.length} channels</span>
+      </summary>
+      ${team.error ? `<p class="item-preview">${escapeHtml(team.error)}</p>` : ""}
+      <div class="list compact">
+        ${team.channels.map(channel => `
+          <label class="channel-option">
+            <input type="checkbox" data-channel-follow="${escapeHtml(channel.id)}" data-team-id="${escapeHtml(team.id)}" data-team-name="${escapeHtml(team.displayName)}" data-channel-name="${escapeHtml(channel.displayName)}" data-follow="${channel.followed ? "false" : "true"}" ${channel.followed ? "checked" : ""}>
+            <span>${escapeHtml(channel.displayName)}</span>
+          </label>
+        `).join("")}
+      </div>
+    </details>
+  `).join("") || `<p class="empty">No channels match.</p>`;
+}
+
+async function toggleChannelFollow(button) {
+  await api("/api/teams/followed-channels", {
+    method: "POST",
+    body: JSON.stringify({
+      teamId: button.dataset.teamId,
+      teamName: button.dataset.teamName,
+      channelId: button.dataset.channelFollow,
+      channelName: button.dataset.channelName,
+      follow: button.dataset.follow === "true"
+    })
+  });
+  const team = state.channelBrowser.find(item => item.id === button.dataset.teamId);
+  const channel = team?.channels?.find(item => item.id === button.dataset.channelFollow);
+  if (channel) channel.followed = button.dataset.follow === "true";
+  await Promise.all([loadTeams()]);
+  renderChannelBrowser();
+}
+
+function initTileLayout() {
+  const dashboard = $("#dashboard-view");
+  const layoutKey = "daily-hub-dashboard-freeform-layout";
+  const collapsedKey = "daily-hub-dashboard-collapsed-tiles";
+  const grid = 20;
+  const tiles = [...dashboard.querySelectorAll(".tile[data-tile]")];
+  const savedLayout = JSON.parse(localStorage.getItem(layoutKey) || "{}");
+  const collapsed = new Set(JSON.parse(localStorage.getItem(collapsedKey) || "[]"));
+  tiles.forEach((tile, index) => {
+    const layout = savedLayout[tile.dataset.tile] || defaultTileLayout(tile, index);
+    applyTileLayout(tile, layout);
+    addMoveHandle(tile);
+    addCollapseButton(tile);
+    setTileCollapsed(tile, collapsed.has(tile.dataset.tile), false);
+    tile.querySelector(".tile-header")?.classList.add("drag-handle");
+  });
+  const resizeObserver = new ResizeObserver(entries => {
+    const layout = readLayout();
+    for (const entry of entries) {
+      const tile = entry.target;
+      if (!tile.dataset.tile || tile.classList.contains("dragging")) continue;
+      layout[tile.dataset.tile] = {
+        ...(layout[tile.dataset.tile] || currentTileLayout(tile)),
+        width: snap(Math.round(entry.contentRect.width)),
+        height: snap(Math.round(entry.contentRect.height))
+      };
+    }
+    writeLayout(layout);
+    updateDashboardHeight();
+  });
+  tiles.forEach(tile => resizeObserver.observe(tile));
+  updateDashboardHeight();
+
+  function defaultTileLayout(tile, index) {
+    const gap = grid;
+    const smallW = 360;
+    const largeW = 700;
+    const defaultH = tile.classList.contains("large") ? 520 : 340;
+    const width = tile.classList.contains("large") ? largeW : smallW;
+    const col = index % 2;
+    const row = Math.floor(index / 2);
+    return {
+      x: 20 + col * (largeW + gap),
+      y: 20 + row * (defaultH + gap),
+      width,
+      height: defaultH
+    };
+  }
+
+  function applyTileLayout(tile, layout) {
+    tile.style.left = `${snap(Math.max(0, layout.x || 0))}px`;
+    tile.style.top = `${snap(Math.max(0, layout.y || 0))}px`;
+    tile.style.width = `${snap(Math.max(280, layout.width || 360))}px`;
+    tile.style.height = `${snap(Math.max(120, layout.height || 320))}px`;
+  }
+
+  function currentTileLayout(tile) {
+    return {
+      x: parseInt(tile.style.left, 10) || 0,
+      y: parseInt(tile.style.top, 10) || 0,
+      width: Math.round(tile.getBoundingClientRect().width),
+      height: Math.round(tile.getBoundingClientRect().height)
+    };
+  }
+
+  function readLayout() {
+    return JSON.parse(localStorage.getItem(layoutKey) || "{}");
+  }
+
+  function writeLayout(layout) {
+    localStorage.setItem(layoutKey, JSON.stringify(layout));
+  }
+
+  function saveTileLayout(tile) {
+    const layout = readLayout();
+    layout[tile.dataset.tile] = currentTileLayout(tile);
+    writeLayout(layout);
+    updateDashboardHeight();
+  }
+
+  function updateDashboardHeight() {
+    const bottom = Math.max(...tiles.map(tile => (parseInt(tile.style.top, 10) || 0) + tile.getBoundingClientRect().height), 800);
+    dashboard.style.minHeight = `${Math.ceil(bottom + 40)}px`;
+  }
+
+  function addCollapseButton(tile) {
+    const header = tile.querySelector(".tile-header");
+    if (!header || header.querySelector(".tile-collapse")) return;
+    const button = document.createElement("button");
+    button.className = "small ghost tile-collapse";
+    button.type = "button";
+    button.title = "Minimize tile";
+    button.addEventListener("click", event => {
+      event.stopPropagation();
+      setTileCollapsed(tile, !tile.classList.contains("collapsed"), true);
+    });
+    header.appendChild(button);
+  }
+
+  function addMoveHandle(tile) {
+    const header = tile.querySelector(".tile-header");
+    if (!header || header.querySelector(".tile-move")) return;
+    const button = document.createElement("button");
+    button.className = "small ghost tile-move";
+    button.type = "button";
+    button.textContent = "⠿";
+    button.title = "Drag to move tile";
+    button.addEventListener("pointerdown", event => {
+      event.preventDefault();
+      tile.classList.add("dragging");
+      const rect = tile.getBoundingClientRect();
+      const parentRect = dashboard.getBoundingClientRect();
+      const start = {
+        pointerX: event.clientX,
+        pointerY: event.clientY,
+        x: rect.left - parentRect.left,
+        y: rect.top - parentRect.top
+      };
+      button.setPointerCapture(event.pointerId);
+      const onMove = moveEvent => {
+        const nextX = snap(Math.max(0, start.x + moveEvent.clientX - start.pointerX));
+        const nextY = snap(Math.max(0, start.y + moveEvent.clientY - start.pointerY));
+        const placed = avoidOverlap(tile, nextX, nextY);
+        tile.style.left = `${placed.x}px`;
+        tile.style.top = `${placed.y}px`;
+        updateDashboardHeight();
+      };
+      const onUp = () => {
+        tile.classList.remove("dragging");
+        saveTileLayout(tile);
+        button.removeEventListener("pointermove", onMove);
+        button.removeEventListener("pointerup", onUp);
+        button.removeEventListener("pointercancel", onUp);
+      };
+      button.addEventListener("pointermove", onMove);
+      button.addEventListener("pointerup", onUp);
+      button.addEventListener("pointercancel", onUp);
+    });
+    header.appendChild(button);
+  }
+
+  function setTileCollapsed(tile, isCollapsed, save) {
+    tile.classList.toggle("collapsed", isCollapsed);
+    const button = tile.querySelector(".tile-collapse");
+    if (button) {
+      button.textContent = isCollapsed ? "□" : "_";
+      button.title = isCollapsed ? "Restore tile" : "Minimize tile";
+    }
+    if (!save) return;
+    const values = new Set(JSON.parse(localStorage.getItem(collapsedKey) || "[]"));
+    if (isCollapsed) values.add(tile.dataset.tile);
+    else values.delete(tile.dataset.tile);
+    localStorage.setItem(collapsedKey, JSON.stringify([...values]));
+  }
+
+  function snap(value) {
+    return Math.round(value / grid) * grid;
+  }
+
+  function avoidOverlap(tile, x, y) {
+    const width = tile.getBoundingClientRect().width;
+    const height = tile.getBoundingClientRect().height;
+    let candidate = { x, y };
+    for (let attempt = 0; attempt < 80 && overlaps(tile, candidate.x, candidate.y, width, height); attempt++) {
+      candidate.x += grid;
+      if (candidate.x + width > dashboard.clientWidth) {
+        candidate.x = 0;
+        candidate.y += grid;
+      }
+    }
+    return candidate;
+  }
+
+  function overlaps(tile, x, y, width, height) {
+    const a = { left: x, top: y, right: x + width, bottom: y + height };
+    return tiles.some(other => {
+      if (other === tile) return false;
+      const b = {
+        left: parseInt(other.style.left, 10) || 0,
+        top: parseInt(other.style.top, 10) || 0,
+        right: (parseInt(other.style.left, 10) || 0) + other.getBoundingClientRect().width,
+        bottom: (parseInt(other.style.top, 10) || 0) + other.getBoundingClientRect().height
+      };
+      return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    });
+  }
+}
+
+async function loadAll() {
+  await Promise.allSettled([loadConfig(), loadOutlook(), loadTeams(), loadToday(), loadPeople(), loadFiles(), loadSkills(), loadShortcuts(), loadNotes()]);
+}
+
+bindEvents();
+connectEvents();
+loadAddedSkills();
+applyTheme(localStorage.getItem("daily-hub-theme") || "system");
+switchView(localStorage.getItem("daily-hub-view") || "dashboard");
+loadAll();
