@@ -226,6 +226,38 @@ function workiq(args, options = {}) {
   });
 }
 
+function workiqAsk(prompt, options = {}) {
+  return new Promise((resolve, reject) => {
+    if (!fs.existsSync(WORKIQ_RUNNER) || !fs.existsSync(WORKIQ_NODE) || !fs.existsSync(WORKIQ_WRAPPER) || !fs.existsSync(WORKIQ_EXE)) {
+      reject(new Error("WorkIQ direct wrapper is not available"));
+      return;
+    }
+    const child = spawn(WORKIQ_RUNNER, [WORKIQ_NODE, WORKIQ_WRAPPER, WORKIQ_EXE, "ask"], {
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"]
+    });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error("WorkIQ ask timed out"));
+    }, options.timeout || 120_000);
+    child.stdout.on("data", chunk => { stdout += chunk; });
+    child.stderr.on("data", chunk => { stderr += chunk; });
+    child.on("error", error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", code => {
+      clearTimeout(timer);
+      if (code === 0) resolve(stdout);
+      else reject(new Error((stderr || stdout || `WorkIQ ask exited ${code}`).trim()));
+    });
+    child.stdin.write(String(prompt || "") + "\n");
+    child.stdin.end();
+  });
+}
+
 function cmdQuote(value) {
   return `"${String(value).replaceAll('"', '""')}"`;
 }
@@ -265,9 +297,22 @@ function graphId(id) {
 
 function normalizeMessage(message) {
   const from = message.from?.emailAddress || {};
+  const odataType = message["@odata.type"] || "";
+  const subject = message.subject || "(no subject)";
+  const looksCanceled = /^canceled:/i.test(subject);
+  const looksMeeting = odataType.includes("eventMessageRequest") || message.meetingMessageType === "meetingRequest";
   return {
     id: message.id,
-    subject: message.subject || "(no subject)",
+    subject,
+    odataType,
+    meetingMessageType: message.meetingMessageType || "",
+    meetingRequestType: message.meetingRequestType || "",
+    isMeetingRequest: looksMeeting,
+    isMeetingCancellation: looksCanceled || (odataType.includes("eventMessage") && /cancel/i.test(subject || message.meetingMessageType || "")),
+    startDateTime: message.startDateTime || null,
+    endDateTime: message.endDateTime || null,
+    meetingTimeText: message.meetingTimeText || "",
+    isAllDay: Boolean(message.isAllDay),
     from: {
       name: from.name || from.address || "Unknown",
       address: from.address || ""
@@ -282,13 +327,99 @@ function normalizeMessage(message) {
 }
 
 async function fetchOutlook() {
-  const select = "id,subject,from,receivedDateTime,bodyPreview,isRead,importance,conversationId,webLink";
   const data = await workiqJson([
     "fetch",
     "--urls",
-    `/me/mailFolders/inbox/messages?$top=25&$orderby=receivedDateTime desc&$select=${select}`
+    "/me/mailFolders/inbox/messages?$top=25&$orderby=receivedDateTime desc"
   ]);
-  return (data.value || []).map(normalizeMessage);
+  return enrichOutlookMeetingDetails((data.value || []).map(normalizeMessage));
+}
+
+async function enrichOutlookMeetingDetails(messages) {
+  const enriched = [...messages];
+  const targets = enriched.filter(message =>
+    (message.isMeetingRequest || message.isMeetingCancellation) && !message.startDateTime && !message.meetingTimeText
+  ).slice(0, 10);
+  await Promise.allSettled(targets.map(async message => {
+    const detail = await fetchMessage(message.id);
+    Object.assign(message, {
+      startDateTime: detail.startDateTime || message.startDateTime,
+      endDateTime: detail.endDateTime || message.endDateTime,
+      isAllDay: detail.isAllDay || message.isAllDay,
+      meetingTimeText: detail.meetingTimeText || message.meetingTimeText,
+      meetingMessageType: detail.meetingMessageType || message.meetingMessageType,
+      meetingRequestType: detail.meetingRequestType || message.meetingRequestType
+    });
+  }));
+  return enriched;
+}
+
+async function resolveEventForMeetingMessage(messageId) {
+  const message = await fetchMessage(messageId);
+  const start = message.startDateTime?.dateTime;
+  if (!start) throw new Error("Could not resolve meeting time from request");
+  const startDate = new Date(graphDate(message.startDateTime).getTime() - 24 * 60 * 60 * 1000);
+  const endDate = new Date((graphDate(message.endDateTime)?.getTime() || graphDate(message.startDateTime).getTime()) + 24 * 60 * 60 * 1000);
+  const day = date => date.toISOString().slice(0, 10);
+  const data = await workiqJson([
+    "fetch",
+    "--urls",
+    `/me/calendarView?startDateTime=${day(startDate)}T00:00:00&endDateTime=${day(endDate)}T23:59:59&$top=100`
+  ]);
+  const msgStart = graphDate(message.startDateTime)?.getTime();
+  const msgEnd = graphDate(message.endDateTime)?.getTime() || msgStart;
+  const normalizedSubject = normalizeMeetingSubject(message.subject);
+  const match = (data.value || []).find(event => {
+    const eventSubject = normalizeMeetingSubject(event.subject);
+    const sameSubject = eventSubject === normalizedSubject || eventSubject.includes(normalizedSubject) || normalizedSubject.includes(eventSubject);
+    const eventStart = graphDate(event.start)?.getTime() || 0;
+    const eventEnd = graphDate(event.end)?.getTime() || eventStart;
+    const sameStart = Math.abs(eventStart - (msgStart || 0)) < 5 * 60_000;
+    const overlaps = msgStart < eventEnd && msgEnd > eventStart;
+    return sameSubject && (sameStart || overlaps);
+  });
+  if (!match?.id) throw new Error("Could not find matching calendar event");
+  return { event: match, message };
+}
+
+function normalizeMeetingSubject(subject = "") {
+  return String(subject)
+    .replace(/^(fw|fwd|re|accepted|tentative|declined|canceled):\s*/ig, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+async function respondToMeetingMessage(messageId, response, sendResponse, comment = "") {
+  const actionMap = { accept: "accept", tentative: "tentativelyAccept", decline: "decline" };
+  const action = actionMap[response];
+  if (!action) throw new Error("Invalid meeting response");
+  const { event } = await resolveEventForMeetingMessage(messageId);
+  await workiq([
+    "do-action",
+    "--url",
+    `/me/events/${graphId(event.id)}/${action}`,
+    "--body",
+    JSON.stringify({ sendResponse: Boolean(sendResponse), comment: comment || "" })
+  ]);
+  await removeMessageFromInbox(messageId).catch(() => updateMessage(messageId, { isRead: true }));
+  setTimeout(() => {
+    refreshCache("today", fetchTodaySummary).catch(() => {});
+    refreshCache("outlook", fetchOutlook).catch(() => {});
+  }, 0);
+  return { ok: true };
+}
+
+async function processMeetingCancellation(messageId) {
+  try {
+    const { event } = await resolveEventForMeetingMessage(messageId);
+    await workiq(["delete", "--url", `/me/events/${graphId(event.id)}`]);
+  } catch {
+    // If the event is already gone, still remove/mark the cancellation message.
+  }
+  await deleteMessage(messageId).catch(() => updateMessage(messageId, { isRead: true }));
+  await refreshCache("today", fetchTodaySummary).catch(() => {});
+  return { ok: true };
 }
 
 async function getEmailFeedback() {
@@ -330,7 +461,7 @@ async function suggestEmailActions(messages) {
     JSON.stringify({ feedback: feedback.slice(0, 30), emails: compact }, null, 2)
   ].join("\n\n");
   try {
-    const stdout = await workiq(["ask", "-q", prompt], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
+    const stdout = await workiqAsk(prompt, { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
     const parsed = extractJson(stdout);
     return { suggestions: parsed.suggestions || {} };
   } catch {
@@ -341,14 +472,38 @@ async function suggestEmailActions(messages) {
 }
 
 async function fetchMessage(id) {
-  const select = "id,subject,from,toRecipients,ccRecipients,receivedDateTime,bodyPreview,isRead,body,webLink";
-  const data = await workiqJson(["fetch", "--urls", `/me/messages/${graphId(id)}?$select=${select}`]);
+  const data = await workiqJson(["fetch", "--urls", `/me/messages/${graphId(id)}`]);
+  const normalized = normalizeMessage(data);
+  if ((normalized.isMeetingRequest || normalized.isMeetingCancellation) && !normalized.startDateTime) {
+    normalized.meetingTimeText = parseMeetingTimeFromBody(data.body?.content || data.bodyPreview || "");
+  }
   return {
-    ...normalizeMessage(data),
+    ...normalized,
     toRecipients: data.toRecipients || [],
     ccRecipients: data.ccRecipients || [],
     body: data.body || { contentType: "text", content: data.bodyPreview || "" }
   };
+}
+
+function stripHtmlServer(value = "") {
+  return String(value)
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function parseMeetingTimeFromBody(body) {
+  const text = stripHtmlServer(body);
+  const when = text.match(/When:\s*([A-Za-z]+,\s+[A-Za-z]+\s+\d{1,2},\s+\d{4}\s+\d{1,2}:\d{2}\s*[AP]M\s*-\s*\d{1,2}:\d{2}\s*[AP]M(?:\s*\([^)]+\)\s*[^.]+)?)/i);
+  if (when) return when[1].trim();
+  const compact = text.match(/([A-Za-z]+,\s+[A-Za-z]+\s+\d{1,2},\s+\d{4}\s+\d{1,2}:\d{2}\s*[AP]M\s*-\s*\d{1,2}:\d{2}\s*[AP]M)/i);
+  return compact ? compact[1].trim() : "";
 }
 
 async function replyToMessage(id, comment) {
@@ -405,6 +560,21 @@ async function updateMessage(id, patch) {
 async function deleteMessage(id) {
   await workiq(["delete", "--url", `/me/messages/${graphId(id)}`]);
   return { ok: true };
+}
+
+async function removeMessageFromInbox(id) {
+  try {
+    return await deleteMessage(id);
+  } catch {
+    await workiq([
+      "do-action",
+      "--url",
+      `/me/messages/${graphId(id)}/move`,
+      "--body",
+      JSON.stringify({ destinationId: "deleteditems" })
+    ]);
+    return { ok: true, moved: true };
+  }
 }
 
 async function fetchTeams() {
@@ -637,10 +807,18 @@ async function fetchFollowedChannelActivity() {
 }
 
 async function fetchChannelThread(teamId, channelId, messageId) {
-  const [message, replies] = await Promise.all([
-    workiqJson(["fetch", "--urls", `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}`]),
-    workiqJson(["fetch", "--urls", `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}/replies?$top=50`]).catch(() => ({ value: [] }))
-  ]);
+  let message;
+  let replies;
+  try {
+    const data = await agencyCall("ListChannelMessageReplies", { teamId, channelId, messageId });
+    message = data.message || data.root || data.parent || {};
+    replies = { value: data.replies || data.messages || [] };
+  } catch {
+    [message, replies] = await Promise.all([
+      workiqJson(["fetch", "--urls", `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}`]),
+      workiqJson(["fetch", "--urls", `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}/replies?$top=50`]).catch(() => ({ value: [] }))
+    ]);
+  }
   const normalize = item => ({
     id: item.id,
     from: teamsSenderName(item),
@@ -660,14 +838,32 @@ async function sendTeamsMessage(chatId, content) {
 }
 
 async function replyToChannelMessage({ teamId, channelId, messageId, content }) {
-  await workiqJson([
-    "create",
-    "--url",
-    `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}/replies`,
-    "--body",
-    JSON.stringify({ body: { contentType: "html", content } })
-  ]);
+  try {
+    await agencyCall("ReplyToChannelMessage", { teamId, channelId, messageId, content });
+  } catch {
+    await workiqJson([
+      "create",
+      "--url",
+      `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}/replies`,
+      "--body",
+      JSON.stringify({ body: { contentType: "html", content } })
+    ]);
+  }
   return { ok: true };
+}
+
+async function aiComposeChannelReply(context, instruction = "") {
+  const prompt = [
+    "Draft a concise answer to this Microsoft Teams channel thread.",
+    "Do not restate the question. Provide a helpful response as Joe.",
+    "If the thread asks for status and no exact status is known, ask a focused follow-up or state what Joe can check next.",
+    "Return only the reply text.",
+    instruction ? `User instruction: ${instruction}` : "",
+    "Thread context:",
+    JSON.stringify(context, null, 2).slice(0, 12_000)
+  ].filter(Boolean).join("\n\n");
+  const stdout = await workiqAsk(prompt, { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
+  return { draft: cleanAiText(stdout) };
 }
 
 async function createOneOnOneChat(email) {
@@ -879,17 +1075,17 @@ function extractFileLinks(content, source, when, context) {
     .replaceAll("&amp;", "&")
     .replaceAll("&quot;", '"');
   const re = /https:\/\/[^\s"'<>]+/gi;
-  const wantedHost = /(sharepoint\.com|onedrive\.live\.com|1drv\.ms)/i;
   const wantedExt = /\.(docx?|xlsx?|xlsm|pptx?)(\?|#|$)/i;
   for (const match of text.matchAll(re)) {
     const raw = match[0].replace(/[),.;]+$/, "");
-    if (!wantedHost.test(raw) && !wantedExt.test(raw)) continue;
     let url;
     try {
       url = new URL(raw);
     } catch {
       continue;
     }
+    if (/\.aspx$/i.test(url.pathname)) continue;
+    if (!wantedExt.test(raw)) continue;
     const name = decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() || context || "Shared file");
     links.push({
       id: raw,
@@ -1103,7 +1299,7 @@ async function generateTomorrowPrep(meetings) {
       }, null, 2)
     ].join("\n\n");
     try {
-      const stdout = await workiq(["ask", "-q", prompt], { timeout: 90_000, maxBuffer: 2 * 1024 * 1024 });
+      const stdout = await workiqAsk(prompt, { timeout: 90_000, maxBuffer: 2 * 1024 * 1024 });
       const bullets = cleanAiText(stdout)
         .split(/\r?\n/)
         .map(line => line.replace(/^[-*•]\s*/, "").trim())
@@ -1138,12 +1334,24 @@ async function saveNotes(rows) {
 }
 
 function openShortcutTarget(target) {
-  const child = spawn("cmd.exe", ["/d", "/c", "start", "", target], {
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true
-  });
+  const value = String(target || "").trim();
+  if (/^https?:\/\//i.test(value)) {
+    return { clientOpen: true, target: value };
+  }
+  const ext = path.extname(value).toLowerCase();
+  const isCopilotCli = /\\copilot\.exe$/i.test(value);
+  const child = isCopilotCli
+    ? spawn("wt.exe", ["new-tab", "--title", "Copilot CLI", value], { detached: true, stdio: "ignore", windowsHide: false })
+    : ext === ".exe"
+      ? spawn(value, [], { detached: true, stdio: "ignore", windowsHide: false })
+    : spawn("powershell.exe", ["-NoProfile", "-Command", "Start-Process -LiteralPath $env:DAILY_HUB_SHORTCUT_TARGET"], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: false,
+        env: { ...process.env, DAILY_HUB_SHORTCUT_TARGET: value }
+      });
   child.unref();
+  return { ok: true };
 }
 
 function startShortcutBrowse() {
@@ -1196,7 +1404,7 @@ async function aiCompose(kind, context, instruction = "") {
     "Context:",
     JSON.stringify(context, null, 2).slice(0, 12_000)
   ].filter(Boolean).join("\n\n");
-  const stdout = await workiq(["ask", "-q", prompt], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
+  const stdout = await workiqAsk(prompt, { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
   return { draft: cleanAiText(stdout) };
 }
 
@@ -1213,7 +1421,7 @@ async function aiRewrite(kind, text, instruction = "") {
     draft,
     "</draft>"
   ].filter(Boolean).join("\n\n");
-  const stdout = await workiq(["ask", "-q", prompt], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
+  const stdout = await workiqAsk(prompt, { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
   const rewritten = cleanAiText(stdout);
   const finalDraft = looksLikeRewriteFailure(rewritten) ? rewriteFallback(draft) : rewritten;
   return { draft: polishCasualGreeting(finalDraft) };
@@ -1226,7 +1434,7 @@ async function aiDraftTeamsIntent(intent, person) {
     `Recipient: ${person.displayName || person.email}`,
     `Intent: ${intent}`
   ].join("\n\n");
-  const stdout = await workiq(["ask", "-q", prompt], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
+  const stdout = await workiqAsk(prompt, { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
   return { draft: cleanAiText(stdout) };
 }
 
@@ -1387,15 +1595,31 @@ async function routeApi(req, res, url) {
     return;
   }
 
-  const messageMatch = url.pathname.match(/^\/api\/outlook\/messages\/(.+?)(?:\/(reply|read|delete|compose))?$/);
+  const messageMatch = url.pathname.match(/^\/api\/outlook\/messages\/(.+?)(?:\/(reply|read|delete|compose|meeting-respond|process-cancellation))?$/);
   if (messageMatch) {
     const id = decodeURIComponent(messageMatch[1]);
     const action = messageMatch[2];
-    if (req.method === "GET" && !action) return sendJson(res, 200, await fetchMessage(id));
+    if (req.method === "GET" && !action) {
+      try {
+        return sendJson(res, 200, await fetchMessage(id));
+      } catch {
+        const fallback = (state.cache.outlook.data || []).find(message => message.id === id);
+        if (fallback) return sendJson(res, 200, { ...fallback, body: { contentType: "text", content: fallback.preview || "" } });
+        return sendJson(res, 200, {
+          id,
+          subject: "(message detail unavailable)",
+          body: { contentType: "text", content: "" },
+          isMeetingRequest: false,
+          isMeetingCancellation: false
+        });
+      }
+    }
     const body = await readBody(req);
     if (req.method === "POST" && action === "reply") return sendJson(res, 200, await replyToMessage(id, body.comment || ""));
     if (req.method === "POST" && action === "read") return sendJson(res, 200, await updateMessage(id, { isRead: true }));
     if (req.method === "POST" && action === "delete") return sendJson(res, 200, await deleteMessage(id));
+    if (req.method === "POST" && action === "meeting-respond") return sendJson(res, 200, await respondToMeetingMessage(id, body.response, body.sendResponse, body.comment || ""));
+    if (req.method === "POST" && action === "process-cancellation") return sendJson(res, 200, await processMeetingCancellation(id));
     if (req.method === "POST" && action === "compose") {
       const message = await fetchMessage(id);
       return sendJson(res, 200, await aiCompose("outlook", message, body.instruction || ""));
@@ -1459,6 +1683,7 @@ async function routeApi(req, res, url) {
       const messages = await fetchTeamsMessages(chatId);
       return sendJson(res, 200, await aiCompose("teams", messages.slice(-8), body.instruction || ""));
     }
+  }
 
     if (req.method === "POST" && url.pathname === "/api/teams/direct-send") {
       const body = await readBody(req);
@@ -1469,6 +1694,12 @@ async function routeApi(req, res, url) {
     if (req.method === "POST" && url.pathname === "/api/teams/channel-reply") {
       const body = await readBody(req);
       sendJson(res, 200, await replyToChannelMessage(body));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/teams/channel-compose") {
+      const body = await readBody(req);
+      sendJson(res, 200, await aiComposeChannelReply(body.context || {}, body.instruction || ""));
       return;
     }
 
@@ -1507,7 +1738,6 @@ async function routeApi(req, res, url) {
       sendJson(res, 200, state.cache.teams);
       return;
     }
-  }
 
   if (req.method === "GET" && url.pathname === "/api/files/recent") {
     await refreshCache("files", fetchRecentFiles);
@@ -1659,8 +1889,7 @@ async function routeApi(req, res, url) {
     const item = rows.find(row => row.id === id);
     if (!item) return sendJson(res, 404, { error: "shortcut not found" });
     if (req.method === "POST" && action === "open") {
-      openShortcutTarget(item.target);
-      sendJson(res, 200, { ok: true });
+      sendJson(res, 200, openShortcutTarget(item.target));
       return;
     }
 

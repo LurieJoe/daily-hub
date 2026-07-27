@@ -14,6 +14,8 @@ const state = {
   notes: [],
   activeChatId: null,
   selectedChannelMessage: null,
+  selectedChannelThread: null,
+  pendingMeetingResponse: null,
   reply: null
 };
 
@@ -61,6 +63,7 @@ async function openChannelMessage(messageId, teamId, channelId) {
     // fall back to cached root message
   }
   const messages = [thread.root || message, ...(thread.replies || [])];
+  state.selectedChannelThread = messages;
   $("#teams-conversation").innerHTML = `
     <div class="item">
       <div class="item-title">
@@ -99,7 +102,7 @@ function timeAgo(value) {
 function openChannelReply() {
   const message = state.selectedChannelMessage;
   if (!message) return;
-  state.reply = { kind: "channel", id: message.id, title: `${message.teamName} / ${message.channelName}`, context: message };
+  state.reply = { kind: "channel", id: message.id, title: `${message.teamName} / ${message.channelName}`, context: { message, thread: state.selectedChannelThread || [message] } };
   $("#reply-kind").textContent = "Channel reply";
   $("#reply-title").textContent = state.reply.title;
   $("#reply-context").textContent = `Replying to ${message.from}`;
@@ -159,6 +162,7 @@ async function loadOutlook() {
     const result = await api("/api/outlook/messages");
     state.outlook = result.data || [];
     renderOutlook();
+    hydrateMeetingDetails();
     loadEmailSuggestions();
     $("#outlook-status").textContent = result.updatedAt ? `Updated ${timeAgo(result.updatedAt)} ago` : "Ready";
   } catch (error) {
@@ -180,16 +184,74 @@ function renderOutlook() {
         <span class="time">${timeAgo(message.receivedDateTime)}</span>
       </div>
       <div class="item-subtitle">${escapeHtml(message.subject)}</div>
+      ${meetingTimeLine(message) ? `<div class="item-subtitle meeting-line">${escapeHtml(meetingTimeLine(message))}</div>` : ""}
       ${renderEmailSuggestion(message)}
       <div class="item-preview">${escapeHtml(message.preview)}</div>
       <div class="item-actions">
-        <button class="small primary" data-outlook-reply="${encodeURIComponent(message.id)}">Reply</button>
+        ${message.isMeetingCancellation ? `
+          <button class="small primary" data-meeting-cancel="${encodeURIComponent(message.id)}">Remove canceled meeting</button>
+        ` : message.isMeetingRequest ? `
+          <button class="small primary" data-meeting-response="${encodeURIComponent(message.id)}" data-response="accept">Accept</button>
+          <button class="small ghost" data-meeting-response="${encodeURIComponent(message.id)}" data-response="tentative">Maybe</button>
+          <button class="small ghost" data-meeting-response="${encodeURIComponent(message.id)}" data-response="decline">Decline</button>
+        ` : `
+          <button class="small primary" data-outlook-reply="${encodeURIComponent(message.id)}">Reply</button>
+        `}
         ${message.isRead ? "" : `<button class="small ghost" data-outlook-read="${encodeURIComponent(message.id)}">Mark read</button>`}
         <button class="small ghost" data-outlook-open="${encodeURIComponent(message.id)}">Open</button>
         <button class="small ghost" data-outlook-delete="${encodeURIComponent(message.id)}">Delete</button>
       </div>
     </article>
   `).join("") : `<div class="empty inbox-zero"><strong>${escapeHtml(emptyMessage)}</strong><span>🎈</span></div>`;
+}
+
+async function hydrateMeetingDetails() {
+  const targets = state.outlook.filter(message =>
+    (message.isMeetingRequest || message.isMeetingCancellation) && !message.startDateTime
+  );
+  if (!targets.length) return;
+  await Promise.allSettled(targets.map(async message => {
+    const detail = await api(`/api/outlook/messages/${encodeURIComponent(message.id)}`);
+    Object.assign(message, {
+      startDateTime: detail.startDateTime,
+      endDateTime: detail.endDateTime,
+      isAllDay: detail.isAllDay,
+      meetingMessageType: detail.meetingMessageType,
+      meetingRequestType: detail.meetingRequestType
+    });
+  }));
+  renderOutlook();
+}
+
+function meetingTimeLine(message) {
+  if (message.meetingTimeText) return message.meetingTimeText;
+  if (!message.startDateTime) return "";
+  if (message.isAllDay) return `All day · ${formatMeetingDate(message.startDateTime)}`;
+  const start = formatMeetingDateTime(message.startDateTime);
+  const end = message.endDateTime ? formatMeetingTimeOnly(message.endDateTime) : "";
+  return end ? `${start} – ${end}` : start;
+}
+
+function formatMeetingDateTime(eventDateTime) {
+  const date = graphDateClient(eventDateTime);
+  return date ? date.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+}
+
+function formatMeetingDate(eventDateTime) {
+  const date = graphDateClient(eventDateTime);
+  return date ? date.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) : "";
+}
+
+function formatMeetingTimeOnly(eventDateTime) {
+  const date = graphDateClient(eventDateTime);
+  return date ? date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+}
+
+function graphDateClient(eventDateTime) {
+  const value = eventDateTime?.dateTime;
+  if (!value) return null;
+  const suffix = eventDateTime.timeZone === "UTC" && !/[zZ]|[+-]\d\d:\d\d$/.test(value) ? "Z" : "";
+  return new Date(`${value}${suffix}`);
 }
 
 function renderEmailSuggestion(message) {
@@ -250,6 +312,9 @@ function renderTeams() {
       </article>
     `;
   };
+  const collapsed = localStorage.getItem("daily-hub-teams-chats-collapsed") === "1";
+  $("#teams-chats-caret").textContent = collapsed ? "▶" : "▼";
+  $("#teams-list").classList.toggle("hidden", collapsed);
   $("#teams-list").innerHTML = state.teams.length ? `
     ${oneOnOne.length ? `<h3 class="section-title">1:1 chats</h3>${oneOnOne.map(renderChat).join("")}` : ""}
     ${otherChats.length ? `<h3 class="section-title">Other chats</h3>${otherChats.map(renderChat).join("")}` : ""}
@@ -490,7 +555,9 @@ function renderShortcuts() {
         <span><span class="item-drag">☰</span>${shortcut.iconData ? `<img class="shortcut-icon-img" src="${escapeHtml(shortcut.iconData)}" alt="">` : `<span class="shortcut-icon">${escapeHtml(shortcut.icon || "🔗")}</span>`} ${escapeHtml(shortcut.name)}</span>
       </div>
       <div class="item-actions">
-        <button class="small primary" data-shortcut-open="${escapeHtml(shortcut.id)}">Open</button>
+        ${/^https?:\/\//i.test(shortcut.target || "")
+          ? `<a class="small primary" href="${escapeHtml(shortcut.target)}" target="_blank" rel="noreferrer">Open</a>`
+          : `<button class="small primary" data-shortcut-open="${escapeHtml(shortcut.id)}">Open</button>`}
         <button class="small ghost" data-shortcut-edit="${escapeHtml(shortcut.id)}">Edit</button>
         <button class="small ghost" data-shortcut-delete="${escapeHtml(shortcut.id)}">Remove</button>
       </div>
@@ -525,6 +592,13 @@ async function editShortcut(id) {
   });
   state.shortcuts = result.data || [];
   renderShortcuts();
+}
+
+async function openShortcut(id) {
+  const result = await api(`/api/shortcuts/${encodeURIComponent(id)}/open`, { method: "POST", body: "{}" });
+  if (result.clientOpen && result.target) {
+    window.open(result.target, "_blank", "noopener,noreferrer");
+  }
 }
 
 async function browseShortcut() {
@@ -704,14 +778,13 @@ async function composeReply() {
     const path = state.reply.kind === "outlook"
       ? `/api/outlook/messages/${encodeURIComponent(state.reply.id)}/compose`
       : state.reply.kind === "channel"
-        ? "/api/ai/rewrite"
+        ? "/api/teams/channel-compose"
         : `/api/teams/chats/${encodeURIComponent(state.reply.id)}/compose`;
     const result = await api(path, {
       method: "POST",
       body: JSON.stringify(state.reply.kind === "channel"
         ? {
-            kind: "teams",
-            text: `Reply to ${state.reply.context.from}: ${stripHtml(state.reply.context.content)}`,
+            context: state.reply.context,
             instruction: $("#reply-instruction").value || "Write a concise reply to this channel message."
           }
         : { instruction: $("#reply-instruction").value })
@@ -879,6 +952,64 @@ async function deleteMail(id) {
   loadOutlook();
 }
 
+async function respondMeeting(id, response) {
+  const message = state.outlook.find(item => item.id === id) || state.openMail || {};
+  state.pendingMeetingResponse = { id, response };
+  const labels = { accept: "Accept", tentative: "Maybe", decline: "Decline" };
+  $("#meeting-response-title").textContent = `${labels[response] || "Respond"} to meeting`;
+  $("#meeting-response-context").textContent = `${message.subject || "Meeting"}${meetingTimeLine(message) ? ` · ${meetingTimeLine(message)}` : ""}`;
+  $("#meeting-response-comment").value = "";
+  $("#meeting-response-status").textContent = "";
+  $("#meeting-response-with").textContent = `${labels[response] || "Respond"} with reply`;
+  $("#meeting-response-without").textContent = `${labels[response] || "Respond"} without reply`;
+  $("#meeting-response-dialog").showModal();
+}
+
+async function sendMeetingResponse(sendResponse) {
+  const pending = state.pendingMeetingResponse;
+  if (!pending) return;
+  const withButton = $("#meeting-response-with");
+  const withoutButton = $("#meeting-response-without");
+  const comment = $("#meeting-response-comment").value.trim();
+  $("#meeting-response-status").textContent = "Responding...";
+  withButton.disabled = true;
+  withoutButton.disabled = true;
+  try {
+    await api(`/api/outlook/messages/${encodeURIComponent(pending.id)}/meeting-respond`, {
+      method: "POST",
+      body: JSON.stringify({ response: pending.response, sendResponse, comment: sendResponse ? comment : "" })
+    });
+    $("#meeting-response-dialog").close();
+    const response = pending.response;
+    state.pendingMeetingResponse = null;
+    state.outlook = state.outlook.filter(message => message.id !== pending.id);
+    renderOutlook();
+    toast(`Meeting ${response === "tentative" ? "tentatively accepted" : `${response}ed`}; request removed.`);
+    loadToday();
+    setTimeout(loadOutlook, 1500);
+  } catch (error) {
+    $("#meeting-response-status").textContent = `Response failed: ${error.message}`;
+  } finally {
+    withButton.disabled = false;
+    withoutButton.disabled = false;
+  }
+}
+
+function resetMeetingResponseModal() {
+  state.pendingMeetingResponse = null;
+  $("#meeting-response-status").textContent = "";
+  $("#meeting-response-comment").value = "";
+  $("#meeting-response-with").disabled = false;
+  $("#meeting-response-without").disabled = false;
+}
+
+async function processCancellation(id) {
+  if (!confirm("Remove this canceled meeting from your calendar and inbox?")) return;
+  await api(`/api/outlook/messages/${encodeURIComponent(id)}/process-cancellation`, { method: "POST", body: "{}" });
+  toast("Canceled meeting processed.");
+  await Promise.all([loadOutlook(), loadToday()]);
+}
+
 async function teachEmailSuggestion(id) {
   const message = state.outlook.find(item => item.id === id);
   const suggestion = state.emailSuggestions[id];
@@ -911,6 +1042,8 @@ async function updateFilePref(key, action) {
 async function openMail(id) {
   $("#mail-view-subject").textContent = "Loading email...";
   $("#mail-view-meta").textContent = "";
+  $("#mail-view-meeting").classList.add("hidden");
+  $("#mail-view-meeting").textContent = "";
   $("#mail-view-body").innerHTML = `<p class="empty">Loading...</p>`;
   $("#mail-view-dialog").showModal();
   try {
@@ -919,11 +1052,28 @@ async function openMail(id) {
     const body = message.body?.content || message.preview || "";
     $("#mail-view-subject").textContent = message.subject || "(no subject)";
     $("#mail-view-meta").textContent = `${message.from?.name || message.from?.address || "Unknown"} · ${new Date(message.receivedDateTime).toLocaleString()}`;
+    renderMailMeetingActions(message);
     $("#mail-view-body").innerHTML = message.body?.contentType === "html" ? body : `<pre>${escapeHtml(body)}</pre>`;
   } catch (error) {
     $("#mail-view-subject").textContent = "Email failed to open";
     $("#mail-view-body").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
   }
+}
+
+function renderMailMeetingActions(message) {
+  const isMeeting = message.isMeetingRequest || message.isMeetingCancellation;
+  const meetingInfo = $("#mail-view-meeting");
+  meetingInfo.classList.toggle("hidden", !isMeeting);
+  meetingInfo.textContent = isMeeting
+    ? (meetingTimeLine(message) || "Meeting time was not included in this request.")
+    : "";
+  document.querySelectorAll(".meeting-action").forEach(button => button.classList.toggle("hidden", !message.isMeetingRequest));
+  $("#mail-view-reply").classList.toggle("hidden", isMeeting);
+  $("#mail-view-reply-all").classList.toggle("hidden", isMeeting);
+  $("#mail-view-forward").classList.toggle("hidden", false);
+  $("#mail-view-accept").dataset.messageId = message.id;
+  $("#mail-view-tentative").dataset.messageId = message.id;
+  $("#mail-view-decline").dataset.messageId = message.id;
 }
 
 async function saveSettings() {
@@ -1020,6 +1170,12 @@ function bindEvents() {
   $("#mail-view-open-web").addEventListener("click", () => {
     if (state.openMail?.webLink) window.open(state.openMail.webLink, "_blank", "noopener,noreferrer");
   });
+  $("#mail-view-accept").addEventListener("click", () => respondMeeting($("#mail-view-accept").dataset.messageId, "accept"));
+  $("#mail-view-tentative").addEventListener("click", () => respondMeeting($("#mail-view-tentative").dataset.messageId, "tentative"));
+  $("#mail-view-decline").addEventListener("click", () => respondMeeting($("#mail-view-decline").dataset.messageId, "decline"));
+  $("#meeting-response-with").addEventListener("click", () => sendMeetingResponse(true));
+  $("#meeting-response-without").addEventListener("click", () => sendMeetingResponse(false));
+  $("#meeting-response-dialog").addEventListener("close", resetMeetingResponseModal);
   $("#chat-send").addEventListener("click", sendDirectChat);
   $("#chat-cancel").addEventListener("click", () => $("#chat-dialog").close());
   $("#chat-rewrite").addEventListener("click", () => rewriteCompose("teams"));
@@ -1029,6 +1185,11 @@ function bindEvents() {
   });
   $("#task-add").addEventListener("click", addTask);
   $("#channels-open").addEventListener("click", openChannelPicker);
+  $("#teams-chats-toggle").addEventListener("click", () => {
+    const next = localStorage.getItem("daily-hub-teams-chats-collapsed") !== "1";
+    localStorage.setItem("daily-hub-teams-chats-collapsed", next ? "1" : "0");
+    renderTeams();
+  });
   $("#channel-search").addEventListener("input", renderChannelBrowser);
   $("#shortcut-add").addEventListener("click", addShortcut);
   $("#shortcut-browse").addEventListener("click", browseShortcut);
@@ -1065,6 +1226,12 @@ function bindEvents() {
     const outlookRow = event.target.closest("[data-outlook-row]")?.dataset.outlookRow;
     if (outlookRow && !event.target.closest("button")) openMail(decodeURIComponent(outlookRow));
 
+    const meetingResponse = event.target.closest("[data-meeting-response]");
+    if (meetingResponse) respondMeeting(decodeURIComponent(meetingResponse.dataset.meetingResponse), meetingResponse.dataset.response);
+
+    const meetingCancel = event.target.closest("[data-meeting-cancel]")?.dataset.meetingCancel;
+    if (meetingCancel) processCancellation(decodeURIComponent(meetingCancel));
+
     const teachSuggestion = event.target.closest("[data-suggestion-teach]")?.dataset.suggestionTeach;
     if (teachSuggestion) teachEmailSuggestion(decodeURIComponent(teachSuggestion));
 
@@ -1099,7 +1266,7 @@ function bindEvents() {
     if (filePref) updateFilePref(filePref.dataset.filePref, filePref.dataset.fileAction);
 
     const shortcutOpen = event.target.closest("[data-shortcut-open]")?.dataset.shortcutOpen;
-    if (shortcutOpen) api(`/api/shortcuts/${encodeURIComponent(shortcutOpen)}/open`, { method: "POST", body: "{}" });
+    if (shortcutOpen) openShortcut(shortcutOpen);
 
     const shortcutDelete = event.target.closest("[data-shortcut-delete]")?.dataset.shortcutDelete;
     if (shortcutDelete) api(`/api/shortcuts/${encodeURIComponent(shortcutDelete)}/delete`, { method: "POST", body: "{}" }).then(result => {

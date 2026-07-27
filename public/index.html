@@ -72,7 +72,7 @@
             <input id="teams-quick" class="input" placeholder="Send message to Aaron asking about his weekend">
             <button class="primary small" id="teams-quick-compose">AI compose chat</button>
           </div>
-          <h3 class="section-title">Chats</h3>
+          <button class="section-toggle" id="teams-chats-toggle">Chats <span id="teams-chats-caret">▼</span></button>
           <div class="list compact" id="teams-list"></div>
           <h3 class="section-title">Followed channels</h3>
           <div class="list compact" id="channels-list"></div>
@@ -289,12 +289,36 @@
         <button class="ghost small icon-action" value="cancel" title="Close">×</button>
       </div>
       <div class="item-subtitle" id="mail-view-meta"></div>
+      <div class="meeting-info hidden" id="mail-view-meeting"></div>
       <div class="mail-body" id="mail-view-body"></div>
       <div class="dialog-footer">
+        <button type="button" class="ghost meeting-action hidden" id="mail-view-accept">Accept</button>
+        <button type="button" class="ghost meeting-action hidden" id="mail-view-tentative">Maybe</button>
+        <button type="button" class="ghost meeting-action hidden" id="mail-view-decline">Decline</button>
         <button type="button" class="ghost" id="mail-view-reply">Reply</button>
         <button type="button" class="ghost" id="mail-view-reply-all">Reply All</button>
         <button type="button" class="ghost" id="mail-view-forward">Forward</button>
         <button type="button" class="ghost" id="mail-view-open-web">Open in Outlook</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="meeting-response-dialog">
+    <form method="dialog" class="dialog-card narrow">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">Meeting response</p>
+          <h2 id="meeting-response-title">Respond to meeting</h2>
+        </div>
+        <button class="ghost small icon-action" value="cancel" title="Close">×</button>
+      </div>
+      <p class="muted" id="meeting-response-context"></p>
+      <label class="label" for="meeting-response-comment">Optional reply message</label>
+      <textarea id="meeting-response-comment" class="textarea" rows="5" placeholder="Add an optional response..."></textarea>
+      <p class="muted" id="meeting-response-status"></p>
+      <div class="dialog-footer">
+        <button type="button" class="ghost" id="meeting-response-without">Without reply</button>
+        <button type="button" class="primary" id="meeting-response-with">With reply</button>
       </div>
     </form>
   </dialog>

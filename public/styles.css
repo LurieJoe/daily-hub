@@ -861,6 +861,20 @@ a.small {
   letter-spacing: 0.06em;
 }
 
+.section-toggle {
+  width: 100%;
+  margin: 10px 0 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--cp-text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: left;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
 .task-done {
   text-decoration: line-through;
   color: var(--cp-text-muted);
@@ -1106,6 +1120,15 @@ dialog::backdrop {
   background: var(--cp-surface);
   color: var(--cp-text);
   line-height: 1.45;
+}
+
+.meeting-info {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-left: 4px solid var(--cp-accent);
+  background: var(--cp-accent-soft);
+  border-radius: 0.625rem;
+  color: var(--cp-text);
 }
 
 .dialog-header {
