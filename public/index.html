@@ -30,14 +30,18 @@
       <button class="ghost" data-view-button="dashboard">Dashboard</button>
       <button class="ghost" data-view-button="skills">Skills</button>
       <button class="ghost" data-view-button="trust">Trust</button>
+      <div class="layout-picker">
+        <select id="layout-select" class="toolbar-select"></select>
+        <button class="ghost" id="layout-add" title="Save current arrangement as new layout">+</button>
+      </div>
       <button class="ghost" id="privacy-toggle">Privacy Mode</button>
       <button class="ghost" id="dashboard-reset">Reset Dashboard</button>
-      <button class="ghost" id="refresh-all">Refresh all</button>
+      <button class="ghost" id="refresh-all">Refresh all tiles</button>
       <div class="theme-picker">
         <button class="ghost" id="theme-toggle">Theme</button>
         <div class="theme-menu hidden" id="theme-menu"></div>
       </div>
-      <button class="primary" id="settings-open">Automation</button>
+      <button class="primary" id="settings-open">⚙ AI Reply Settings</button>
     </nav>
   </header>
 
@@ -163,7 +167,10 @@
           <h2>Recent files</h2>
           <p>Microsoft 365 documents</p>
         </div>
-        <button class="ghost small" data-refresh="files">Refresh</button>
+        <div class="actions">
+          <button class="ghost small" id="files-hidden-open">Restore</button>
+          <button class="ghost small" data-refresh="files">Refresh</button>
+        </div>
       </div>
       <div class="tile-body list compact" id="files-list"></div>
     </section>
@@ -357,6 +364,19 @@
         <button type="button" class="ghost" id="meeting-response-without">Without reply</button>
         <button type="button" class="primary" id="meeting-response-with">With reply</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="hidden-files-dialog">
+    <form method="dialog" class="dialog-card narrow">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">Recent Files</p>
+          <h2>Restore hidden files</h2>
+        </div>
+        <button class="ghost small icon-action" value="cancel" title="Close">×</button>
+      </div>
+      <div class="list compact" id="hidden-files-list"></div>
     </form>
   </dialog>
 

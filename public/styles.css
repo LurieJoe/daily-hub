@@ -502,6 +502,22 @@ h2 {
   gap: 8px;
 }
 
+.layout-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.toolbar-select {
+  border: 1px solid var(--cp-sheen);
+  border-radius: 0.625rem;
+  padding: 8px 10px;
+  background: var(--cp-highlight);
+  color: var(--cp-accent-fg);
+  font: inherit;
+  max-width: 170px;
+}
+
 .theme-picker {
   position: relative;
 }
@@ -618,21 +634,58 @@ button:disabled {
   display: none !important;
 }
 
-.privacy-mode .item-preview,
-.privacy-mode .item-subtitle,
-.privacy-mode #outlook-list .item-title span:first-child,
-.privacy-mode #teams-list .item-title span:first-child,
+.privacy-mode #outlook-list,
+.privacy-mode #teams-list,
 .privacy-mode #channels-list,
+.privacy-mode #teams-conversation,
+.privacy-mode #people-list,
 .privacy-mode #files-list,
-.privacy-mode #people-list {
-  color: transparent !important;
-  text-shadow: 0 0 9px var(--cp-text-muted);
+.privacy-mode #today-meetings,
+.privacy-mode #tomorrow-meetings {
+  position: relative;
+  min-height: 160px;
 }
 
-.privacy-mode #files-list .item,
-.privacy-mode #people-list .item {
-  min-height: 38px;
+.privacy-mode #outlook-list > *,
+.privacy-mode #teams-list > *,
+.privacy-mode #channels-list > *,
+.privacy-mode #teams-conversation > *,
+.privacy-mode #people-list > *,
+.privacy-mode #files-list .item {
+  display: none;
 }
+
+.privacy-mode #today-meetings > *,
+.privacy-mode #tomorrow-meetings > * {
+  display: none;
+}
+
+.privacy-mode #outlook-list::before,
+.privacy-mode #teams-list::before,
+.privacy-mode #channels-list::before,
+.privacy-mode #teams-conversation::before,
+.privacy-mode #people-list::before,
+.privacy-mode #files-list::before,
+.privacy-mode #today-meetings::before,
+.privacy-mode #tomorrow-meetings::before {
+  position: absolute;
+  inset: 12px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--cp-border);
+  border-radius: 0.625rem;
+  color: var(--cp-text-muted);
+  text-shadow: none;
+}
+
+.privacy-mode #outlook-list::before { content: "Outlook hidden in Privacy Mode"; }
+.privacy-mode #teams-list::before { content: "Teams chats hidden in Privacy Mode"; }
+.privacy-mode #channels-list::before { content: "Teams channels hidden in Privacy Mode"; }
+.privacy-mode #teams-conversation::before { content: "Teams conversation hidden in Privacy Mode"; }
+.privacy-mode #people-list::before { content: "People hidden in Privacy Mode"; }
+.privacy-mode #files-list::before { content: "Recent Files hidden in Privacy Mode"; }
+.privacy-mode #today-meetings::before { content: "Today's meetings hidden in Privacy Mode"; }
+.privacy-mode #tomorrow-meetings::before { content: "Tomorrow prep hidden in Privacy Mode"; }
 
 .tile {
   position: relative;

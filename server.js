@@ -1833,6 +1833,12 @@ async function routeApi(req, res, url) {
     return;
   }
 
+  if (req.method === "GET" && url.pathname === "/api/files/hidden") {
+    const prefs = await getFilePrefs();
+    sendJson(res, 200, { hidden: prefs.hidden });
+    return;
+  }
+
   if (req.method === "POST" && url.pathname === "/api/files/prefs") {
     const body = await readBody(req);
     const key = String(body.key || "").toLowerCase();

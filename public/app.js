@@ -40,6 +40,10 @@ const INBOX_ZERO_MESSAGES = [
   "No mail waiting. Nice work.",
   "Inbox clean sweep complete"
 ];
+const DASHBOARD_LAYOUTS_KEY = "daily-hub-dashboard-layouts";
+const ACTIVE_DASHBOARD_LAYOUT_KEY = "daily-hub-active-dashboard-layout";
+const LEGACY_DASHBOARD_LAYOUT_KEY = "daily-hub-dashboard-freeform-layout";
+const LEGACY_DASHBOARD_COLLAPSED_KEY = "daily-hub-dashboard-collapsed-tiles";
 
 function escapeHtml(value = "") {
   return String(value)
@@ -1045,6 +1049,28 @@ async function updateFilePref(key, action) {
   loadFiles();
 }
 
+async function showHiddenFiles() {
+  const result = await api("/api/files/hidden");
+  const hidden = result.hidden || [];
+  $("#hidden-files-list").innerHTML = hidden.length ? hidden.map(key => `
+    <article class="item">
+      <div class="item-title"><span>${escapeHtml(displayHiddenFileName(key))}</span></div>
+      <div class="item-subtitle">${escapeHtml(key)}</div>
+      <div class="item-actions">
+        <button class="small primary" data-restore-file="${escapeHtml(key)}">Restore</button>
+      </div>
+    </article>
+  `).join("") : `<p class="empty">No hidden files.</p>`;
+  $("#hidden-files-dialog").showModal();
+}
+
+function displayHiddenFileName(key = "") {
+  try {
+    if (/^https?:/i.test(key)) return decodeURIComponent(new URL(key).pathname.split("/").pop() || key);
+  } catch {}
+  return key.split(/[\\/]/).pop() || key;
+}
+
 async function openMail(id) {
   $("#mail-view-subject").textContent = "Loading email...";
   $("#mail-view-meta").textContent = "";
@@ -1101,6 +1127,96 @@ function switchView(view) {
   $("#trust-view").classList.toggle("hidden", view !== "trust");
   localStorage.setItem("daily-hub-view", view);
   if (view === "trust") loadTrustInventory();
+}
+
+function getLayouts() {
+  const layouts = JSON.parse(localStorage.getItem(DASHBOARD_LAYOUTS_KEY) || "null");
+  if (layouts?.items?.length) return layouts;
+  const legacyLayout = JSON.parse(localStorage.getItem(LEGACY_DASHBOARD_LAYOUT_KEY) || "{}");
+  const legacyCollapsed = JSON.parse(localStorage.getItem(LEGACY_DASHBOARD_COLLAPSED_KEY) || "[]");
+  const initial = {
+    activeId: "default",
+    items: [{ id: "default", name: "Default", layout: legacyLayout, collapsed: legacyCollapsed }]
+  };
+  localStorage.setItem(DASHBOARD_LAYOUTS_KEY, JSON.stringify(initial));
+  localStorage.setItem(ACTIVE_DASHBOARD_LAYOUT_KEY, "default");
+  return initial;
+}
+
+function saveLayouts(layouts) {
+  localStorage.setItem(DASHBOARD_LAYOUTS_KEY, JSON.stringify(layouts));
+  localStorage.setItem(ACTIVE_DASHBOARD_LAYOUT_KEY, layouts.activeId);
+}
+
+function activeLayout() {
+  const layouts = getLayouts();
+  const activeId = localStorage.getItem(ACTIVE_DASHBOARD_LAYOUT_KEY) || layouts.activeId || "default";
+  return layouts.items.find(item => item.id === activeId) || layouts.items[0];
+}
+
+function updateActiveLayout(patch) {
+  const layouts = getLayouts();
+  const current = activeLayout();
+  layouts.activeId = current.id;
+  layouts.items = layouts.items.map(item => item.id === current.id ? { ...item, ...patch } : item);
+  saveLayouts(layouts);
+}
+
+function renderLayoutPicker() {
+  const layouts = getLayouts();
+  const active = activeLayout();
+  $("#layout-select").innerHTML = [
+    ...layouts.items.map(item => `<option value="${escapeHtml(item.id)}" ${item.id === active.id ? "selected" : ""}>Layout: ${escapeHtml(item.name)}</option>`),
+    `<option value="__rename">Rename current...</option>`,
+    `<option value="__delete">Delete current...</option>`,
+    `<option value="__reset">Reset current...</option>`
+  ].join("");
+}
+
+function addDashboardLayout() {
+  const name = prompt("New layout name", "New Layout");
+  if (!name) return;
+  const layouts = getLayouts();
+  const current = activeLayout();
+  const id = `layout-${Date.now()}`;
+  layouts.items.push({ id, name: name.trim(), layout: { ...(current.layout || {}) }, collapsed: [...(current.collapsed || [])] });
+  layouts.activeId = id;
+  saveLayouts(layouts);
+  renderLayoutPicker();
+  location.reload();
+}
+
+function handleLayoutSelect(value) {
+  const layouts = getLayouts();
+  const current = activeLayout();
+  if (value === "__rename") {
+    const name = prompt("Layout name", current.name);
+    if (name) {
+      layouts.items = layouts.items.map(item => item.id === current.id ? { ...item, name: name.trim() } : item);
+      saveLayouts(layouts);
+    }
+  } else if (value === "__delete") {
+    if (layouts.items.length <= 1) return alert("You need at least one layout.");
+    if (confirm(`Delete layout "${current.name}"?`)) {
+      layouts.items = layouts.items.filter(item => item.id !== current.id);
+      layouts.activeId = layouts.items[0].id;
+      saveLayouts(layouts);
+      location.reload();
+      return;
+    }
+  } else if (value === "__reset") {
+    if (confirm(`Reset layout "${current.name}"?`)) {
+      updateActiveLayout({ layout: {}, collapsed: [] });
+      location.reload();
+      return;
+    }
+  } else {
+    layouts.activeId = value;
+    saveLayouts(layouts);
+    location.reload();
+    return;
+  }
+  renderLayoutPicker();
 }
 
 async function loadTrustInventory() {
@@ -1184,10 +1300,12 @@ function bindEvents() {
   $("#trust-export").addEventListener("click", exportTrustData);
   $("#dashboard-reset").addEventListener("click", () => {
     if (!confirm("Reset Dashboard tile positions and sizes? Skills layout will not change.")) return;
-    localStorage.removeItem("daily-hub-dashboard-freeform-layout");
-    localStorage.removeItem("daily-hub-dashboard-collapsed-tiles");
+    updateActiveLayout({ layout: {}, collapsed: [] });
     location.reload();
   });
+  renderLayoutPicker();
+  $("#layout-add").addEventListener("click", addDashboardLayout);
+  $("#layout-select").addEventListener("change", event => handleLayoutSelect(event.target.value));
   $("#theme-toggle").addEventListener("click", () => {
     $("#theme-menu").classList.toggle("hidden");
   });
@@ -1230,6 +1348,7 @@ function bindEvents() {
     if (event.key === "Enter") quickComposeTeams();
   });
   $("#task-add").addEventListener("click", addTask);
+  $("#files-hidden-open").addEventListener("click", showHiddenFiles);
   $("#channels-open").addEventListener("click", openChannelPicker);
   $("#teams-chats-toggle").addEventListener("click", () => {
     const next = localStorage.getItem("daily-hub-teams-chats-collapsed") !== "1";
@@ -1310,6 +1429,9 @@ function bindEvents() {
 
     const filePref = event.target.closest("[data-file-pref]");
     if (filePref) updateFilePref(filePref.dataset.filePref, filePref.dataset.fileAction);
+
+    const restoreFile = event.target.closest("[data-restore-file]")?.dataset.restoreFile;
+    if (restoreFile) updateFilePref(restoreFile, "restoreHidden").then(showHiddenFiles);
 
     const shortcutOpen = event.target.closest("[data-shortcut-open]")?.dataset.shortcutOpen;
     if (shortcutOpen) openShortcut(shortcutOpen);
@@ -1494,12 +1616,11 @@ async function toggleChannelFollow(button) {
 
 function initTileLayout() {
   const dashboard = $("#dashboard-view");
-  const layoutKey = "daily-hub-dashboard-freeform-layout";
-  const collapsedKey = "daily-hub-dashboard-collapsed-tiles";
   const grid = 20;
   const tiles = [...dashboard.querySelectorAll(".tile[data-tile]")];
-  const savedLayout = JSON.parse(localStorage.getItem(layoutKey) || "{}");
-  const collapsed = new Set(JSON.parse(localStorage.getItem(collapsedKey) || "[]"));
+  const current = activeLayout();
+  const savedLayout = current.layout || {};
+  const collapsed = new Set(current.collapsed || []);
   tiles.forEach((tile, index) => {
     const layout = savedLayout[tile.dataset.tile] || defaultTileLayout(tile, index);
     applyTileLayout(tile, layout);
@@ -1558,11 +1679,11 @@ function initTileLayout() {
   }
 
   function readLayout() {
-    return JSON.parse(localStorage.getItem(layoutKey) || "{}");
+    return { ...(activeLayout().layout || {}) };
   }
 
   function writeLayout(layout) {
-    localStorage.setItem(layoutKey, JSON.stringify(layout));
+    updateActiveLayout({ layout });
   }
 
   function saveTileLayout(tile) {
@@ -1641,10 +1762,10 @@ function initTileLayout() {
       button.title = isCollapsed ? "Restore tile" : "Minimize tile";
     }
     if (!save) return;
-    const values = new Set(JSON.parse(localStorage.getItem(collapsedKey) || "[]"));
+    const values = new Set(activeLayout().collapsed || []);
     if (isCollapsed) values.add(tile.dataset.tile);
     else values.delete(tile.dataset.tile);
-    localStorage.setItem(collapsedKey, JSON.stringify([...values]));
+    updateActiveLayout({ collapsed: [...values] });
   }
 
   function snap(value) {
