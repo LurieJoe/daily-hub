@@ -1350,13 +1350,15 @@ async function moveMail() {
   try {
     await api(`/api/outlook/messages/${encodeURIComponent(pending.id)}/move`, {
       method: "POST",
-      body: JSON.stringify({ destinationId: folderId })
+      body: JSON.stringify({ destinationId: folderId, destinationPath: folder?.path || folder?.name || "" })
     });
     $("#move-mail-dialog").close();
     if (folder) saveRecentMoveFolder(folder);
+    state.outlook = state.outlook.filter(message => message.id !== pending.id);
     state.pendingMoveMessage = null;
     toast("Moved.");
-    loadOutlook();
+    renderOutlook();
+    setTimeout(loadOutlook, 1500);
   } catch (error) {
     $("#move-mail-status").textContent = `Move failed: ${error.message}`;
   } finally {

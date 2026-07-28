@@ -918,9 +918,15 @@ async function buildMailFolderIndex() {
   return rows;
 }
 
-async function moveMessage(id, destinationId) {
+async function moveMessage(id, destinationId, destinationPath = "") {
   const target = String(destinationId || "").trim();
   if (!target) throw new Error("destinationId is required");
+  const message = await fetchMessage(id).catch(() => null);
+  if (message && destinationPath && /^Inbox\s*\//i.test(destinationPath)) {
+    await moveMessageViaOutlookCom(message, destinationPath);
+    setTimeout(() => refreshCache("outlook", fetchOutlook).catch(() => {}), 0);
+    return { ok: true, moved: true, transport: "outlook-com" };
+  }
   await workiq([
     "do-action",
     "--url",
@@ -929,6 +935,59 @@ async function moveMessage(id, destinationId) {
     JSON.stringify({ destinationId: target })
   ]);
   return { ok: true, moved: true };
+}
+
+function moveMessageViaOutlookCom(message, destinationPath) {
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$outlook = New-Object -ComObject Outlook.Application",
+    "$ns = $outlook.GetNamespace('MAPI')",
+    "$inbox = $ns.GetDefaultFolder(6)",
+    "$dest = $inbox",
+    "$parts = ($env:DAILY_HUB_DESTINATION_PATH -split '\\s*/\\s*') | Where-Object { $_ -and $_ -ne 'Inbox' }",
+    "foreach ($part in $parts) {",
+    "  $next = $null",
+    "  foreach ($folder in $dest.Folders) { if ($folder.Name -eq $part) { $next = $folder; break } }",
+    "  if (-not $next) { throw \"Destination folder not found: $part\" }",
+    "  $dest = $next",
+    "}",
+    "$items = $inbox.Items",
+    "$items.Sort('[ReceivedTime]', $true)",
+    "$targetSubject = $env:DAILY_HUB_MESSAGE_SUBJECT",
+    "$targetSender = $env:DAILY_HUB_MESSAGE_SENDER",
+    "$targetReceived = [datetime]::Parse($env:DAILY_HUB_MESSAGE_RECEIVED).ToLocalTime()",
+    "$found = $null",
+    "for ($i = 1; $i -le [Math]::Min($items.Count, 200); $i++) {",
+    "  $m = $items.Item($i)",
+    "  if ($m.Subject -ne $targetSubject) { continue }",
+    "  $sender = ''",
+    "  try { $sender = $m.SenderEmailAddress } catch {}",
+    "  $senderMatch = (-not $targetSender) -or ($sender -ieq $targetSender) -or ($m.SenderName -ieq $targetSender)",
+    "  $timeMatch = [Math]::Abs(($m.ReceivedTime - $targetReceived).TotalMinutes) -le 10",
+    "  if ($senderMatch -and $timeMatch) { $found = $m; break }",
+    "}",
+    "if (-not $found) { throw 'Message not found in Outlook inbox for move' }",
+    "$found.Move($dest) | Out-Null"
+  ].join("; ");
+  return new Promise((resolve, reject) => {
+    const child = spawn("powershell.exe", ["-STA", "-NoProfile", "-Command", script], {
+      env: {
+        ...process.env,
+        DAILY_HUB_DESTINATION_PATH: destinationPath,
+        DAILY_HUB_MESSAGE_SUBJECT: message.subject || "",
+        DAILY_HUB_MESSAGE_SENDER: message.from?.address || message.from?.name || "",
+        DAILY_HUB_MESSAGE_RECEIVED: message.receivedDateTime || new Date().toISOString()
+      },
+      windowsHide: true
+    });
+    let stderr = "";
+    child.stderr.on("data", chunk => { stderr += chunk; });
+    child.on("error", reject);
+    child.on("exit", code => {
+      if (code === 0) resolve();
+      else reject(new Error(stderr.trim() || `Outlook move failed with exit code ${code}`));
+    });
+  });
 }
 
 async function fetchTeams() {
@@ -2177,7 +2236,7 @@ async function routeApi(req, res, url) {
     if (req.method === "POST" && action === "reply") return sendJson(res, 200, await replyToMessage(id, body.comment || ""));
     if (req.method === "POST" && action === "read") return sendJson(res, 200, await updateMessage(id, { isRead: true }));
     if (req.method === "POST" && action === "delete") return sendJson(res, 200, await deleteMessage(id));
-    if (req.method === "POST" && action === "move") return sendJson(res, 200, await moveMessage(id, body.destinationId || body.folderId || body.folder));
+    if (req.method === "POST" && action === "move") return sendJson(res, 200, await moveMessage(id, body.destinationId || body.folderId || body.folder, body.destinationPath || ""));
     if (req.method === "POST" && action === "meeting-respond") return sendJson(res, 200, await respondToMeetingMessage(id, body.response, body.sendResponse, body.comment || ""));
     if (req.method === "POST" && action === "process-cancellation") return sendJson(res, 200, await processMeetingCancellation(id));
     if (req.method === "POST" && action === "compose") {
