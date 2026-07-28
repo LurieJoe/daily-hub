@@ -19,6 +19,8 @@ const state = {
   pendingMoveMessage: null,
   selectedTodayMeeting: null,
   emailComposeContext: null,
+  expandedMoveFolders: new Set(),
+  moveFolderSearchTimer: null,
   mailFolders: [],
   reply: null
 };
@@ -1212,6 +1214,7 @@ async function openMoveMail(id) {
   $("#move-mail-status").textContent = "";
   $("#move-mail-search").value = "";
   $("#move-mail-folder").value = "";
+  state.expandedMoveFolders = new Set();
   $("#move-mail-folder-list").innerHTML = `<p class="empty">Loading folders...</p>`;
   $("#move-mail-dialog").showModal();
   loadMailFolders();
@@ -1225,6 +1228,39 @@ async function loadMailFolders() {
   } catch (error) {
     $("#move-mail-status").textContent = `Could not load folders: ${error.message}`;
   }
+}
+
+async function loadMoveFolderChildren(folderId) {
+  const parentIndex = state.mailFolders.findIndex(folder => folder.id === folderId);
+  if (parentIndex < 0) return;
+  const parent = state.mailFolders[parentIndex];
+  $("#move-mail-status").textContent = `Loading ${parent.path || parent.name}...`;
+  try {
+    const result = await api(`/api/outlook/folders/${encodeURIComponent(folderId)}/children?path=${encodeURIComponent(parent.path || parent.name)}&depth=${encodeURIComponent((parent.depth || 0) + 1)}`);
+    const existing = new Set(state.mailFolders.map(folder => folder.id));
+    const children = (result.data || []).filter(folder => !existing.has(folder.id));
+    state.mailFolders.splice(parentIndex + 1, 0, ...children);
+    state.expandedMoveFolders.add(folderId);
+    $("#move-mail-status").textContent = "";
+    renderMoveFolders();
+  } catch (error) {
+    $("#move-mail-status").textContent = `Could not load subfolders: ${error.message}`;
+  }
+}
+
+function collapseMoveFolder(folderId) {
+  const parent = state.mailFolders.find(folder => folder.id === folderId);
+  if (!parent) return;
+  const parentDepth = parent.depth || 0;
+  const parentIndex = state.mailFolders.findIndex(folder => folder.id === folderId);
+  let end = parentIndex + 1;
+  while (end < state.mailFolders.length && (state.mailFolders[end].depth || 0) > parentDepth) {
+    state.expandedMoveFolders.delete(state.mailFolders[end].id);
+    end++;
+  }
+  state.mailFolders.splice(parentIndex + 1, end - parentIndex - 1);
+  state.expandedMoveFolders.delete(folderId);
+  renderMoveFolders();
 }
 
 function recentMoveFolders() {
@@ -1253,11 +1289,35 @@ function renderMoveFolders() {
       return !query || haystack.includes(query);
     });
   $("#move-mail-folder-list").innerHTML = rows.length ? rows.map(folder => `
-    <button type="button" class="move-folder-option ${$("#move-mail-folder").value === folder.id ? "selected" : ""}" data-move-folder-id="${escapeHtml(folder.id)}">
+    <div class="move-folder-row" style="--folder-depth:${Number(folder.depth || 0)}">
+      ${folder.childFolderCount ? `<button type="button" class="move-folder-toggle" data-move-folder-toggle="${escapeHtml(folder.id)}" title="${state.expandedMoveFolders.has(folder.id) ? "Collapse" : "Expand"}">${state.expandedMoveFolders.has(folder.id) ? "▾" : "▸"}</button>` : `<span class="move-folder-spacer"></span>`}
+      <button type="button" class="move-folder-option ${$("#move-mail-folder").value === folder.id ? "selected" : ""}" data-move-folder-id="${escapeHtml(folder.id)}">
       <span>${folder.recent ? "Recent · " : ""}${escapeHtml(folder.path || folder.name)}</span>
       <span class="time">${folder.wellKnown ? "Mailbox" : "Inbox subfolder"}</span>
     </button>
+    </div>
   `).join("") : `<p class="empty">No matching folders.</p>`;
+}
+
+function scheduleMoveFolderSearch() {
+  clearTimeout(state.moveFolderSearchTimer);
+  const query = ($("#move-mail-search").value || "").trim();
+  if (query.length < 2) {
+    loadMailFolders();
+    return;
+  }
+  $("#move-mail-status").textContent = "Searching folder paths...";
+  state.moveFolderSearchTimer = setTimeout(async () => {
+    try {
+      const result = await api(`/api/outlook/folders/search?q=${encodeURIComponent(query)}`);
+      state.mailFolders = result.data || [];
+      state.expandedMoveFolders = new Set();
+      $("#move-mail-status").textContent = state.mailFolders.length ? "" : "No matching folders found.";
+      renderMoveFolders();
+    } catch (error) {
+      $("#move-mail-status").textContent = `Search failed: ${error.message}`;
+    }
+  }, 400);
 }
 
 async function moveMail() {
@@ -1644,7 +1704,7 @@ function bindEvents() {
   $("#email-cancel").addEventListener("click", () => $("#email-dialog").close());
   $("#email-compose").addEventListener("click", composeEmailDraft);
   $("#email-rewrite").addEventListener("click", () => rewriteCompose("email"));
-  $("#move-mail-search").addEventListener("input", renderMoveFolders);
+  $("#move-mail-search").addEventListener("input", scheduleMoveFolderSearch);
   $("#mail-view-reply").addEventListener("click", () => {
     if (!state.openMail) return;
     $("#mail-view-dialog").close();
@@ -1762,6 +1822,12 @@ function bindEvents() {
     if (deleteId) deleteMail(decodeURIComponent(deleteId));
 
     if (event.target.closest("#move-mail-apply")) moveMail();
+    const moveToggle = event.target.closest("[data-move-folder-toggle]")?.dataset.moveFolderToggle;
+    if (moveToggle) {
+      const id = moveToggle;
+      if (state.expandedMoveFolders.has(id)) collapseMoveFolder(id);
+      else loadMoveFolderChildren(id);
+    }
     const moveFolder = event.target.closest("[data-move-folder-id]")?.dataset.moveFolderId;
     if (moveFolder) {
       $("#move-mail-folder").value = moveFolder;

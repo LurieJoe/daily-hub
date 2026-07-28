@@ -920,12 +920,39 @@ a.small {
   padding: 6px;
 }
 
+.move-folder-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding-left: calc(var(--folder-depth, 0) * 18px);
+}
+
+.move-folder-toggle,
+.move-folder-spacer {
+  width: 24px;
+  flex: 0 0 24px;
+}
+
+.move-folder-toggle {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cp-text-muted);
+  cursor: pointer;
+}
+
+.move-folder-toggle:hover {
+  background: var(--cp-surface-soft);
+  color: var(--cp-text);
+}
+
 .move-folder-option {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: 8px 10px;
   border: 0;
   border-radius: 8px;

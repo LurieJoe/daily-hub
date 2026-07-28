@@ -780,13 +780,13 @@ async function removeMessageFromInbox(id) {
 async function listMailFolders() {
   const roots = await fetchMailFolders("/me/mailFolders?$top=100&$select=id,displayName,parentFolderId,totalItemCount,unreadItemCount,childFolderCount");
   const inbox = roots.find(folder => /inbox/i.test(folder.name));
-  const inboxChildren = inbox ? await fetchMailFolderChildren(inbox.id, inbox.name) : [];
   const fixed = [
     { id: "archive", name: "Archive", path: "Archive", depth: 0, wellKnown: true },
     { id: "junkemail", name: "Junk Email", path: "Junk Email", depth: 0, wellKnown: true },
     { id: "deleteditems", name: "Deleted Items", path: "Deleted Items", depth: 0, wellKnown: true }
   ];
-  return [...fixed, ...inboxChildren].sort((a, b) => {
+  const inboxRow = inbox ? [{ ...inbox, path: inbox.name, depth: 0, wellKnown: false, root: true }] : [];
+  return [...fixed, ...inboxRow].sort((a, b) => {
     if (a.wellKnown !== b.wellKnown) return a.wellKnown ? -1 : 1;
     return a.path.localeCompare(b.path);
   });
@@ -807,7 +807,7 @@ async function fetchMailFolders(url) {
 }
 
 async function fetchMailFolderChildren(folderId, parentPath, depth = 1) {
-  if (depth > 1) return [];
+  if (depth > 8) return [];
   const children = await fetchMailFolders(`/me/mailFolders/${graphId(folderId)}/childFolders?$top=100&$select=id,displayName,parentFolderId,totalItemCount,unreadItemCount,childFolderCount`);
   const rows = [];
   for (const child of children.slice(0, 100)) {
@@ -820,6 +820,29 @@ async function fetchMailFolderChildren(folderId, parentPath, depth = 1) {
     rows.push(row);
   }
   return rows;
+}
+
+async function searchMailFolders(query) {
+  const needle = String(query || "").trim().toLowerCase();
+  if (!needle) return listMailFolders();
+  const roots = await fetchMailFolders("/me/mailFolders?$top=100&$select=id,displayName,parentFolderId,totalItemCount,unreadItemCount,childFolderCount");
+  const inbox = roots.find(folder => /inbox/i.test(folder.name));
+  if (!inbox) return [];
+  const results = [];
+  const queue = [{ folder: inbox, path: inbox.name, depth: 0 }];
+  const started = Date.now();
+  while (queue.length && results.length < 50 && Date.now() - started < 25_000) {
+    const { folder, path: folderPath, depth } = queue.shift();
+    const haystack = `${folder.name} ${folderPath}`.toLowerCase();
+    if (haystack.includes(needle) && folder.id !== inbox.id) {
+      results.push({ ...folder, path: folderPath, depth, wellKnown: false });
+    }
+    if (folder.childFolderCount && depth < 8) {
+      const children = await fetchMailFolderChildren(folder.id, folderPath, depth + 1).catch(() => []);
+      for (const child of children) queue.push({ folder: child, path: child.path, depth: child.depth });
+    }
+  }
+  return results;
 }
 
 async function moveMessage(id, destinationId) {
@@ -2008,6 +2031,20 @@ async function routeApi(req, res, url) {
 
   if (req.method === "GET" && url.pathname === "/api/outlook/folders") {
     sendJson(res, 200, { data: await listMailFolders() });
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/outlook/folders/search") {
+    sendJson(res, 200, { data: await searchMailFolders(url.searchParams.get("q") || "") });
+    return;
+  }
+
+  const folderChildrenMatch = url.pathname.match(/^\/api\/outlook\/folders\/(.+?)\/children$/);
+  if (req.method === "GET" && folderChildrenMatch) {
+    const parentId = decodeURIComponent(folderChildrenMatch[1]);
+    const parentPath = url.searchParams.get("path") || "Inbox";
+    const depth = Number(url.searchParams.get("depth") || 1);
+    sendJson(res, 200, { data: await fetchMailFolderChildren(parentId, parentPath, depth) });
     return;
   }
 
