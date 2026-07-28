@@ -21,6 +21,7 @@ const state = {
   emailComposeContext: null,
   expandedMoveFolders: new Set(),
   moveFolderSearchTimer: null,
+  moveFolderSearchId: 0,
   mailFolders: [],
   reply: null
 };
@@ -1221,11 +1222,14 @@ async function openMoveMail(id) {
 }
 
 async function loadMailFolders() {
+  const loadId = state.moveFolderSearchId;
   try {
     const result = await api("/api/outlook/folders");
+    if (loadId !== state.moveFolderSearchId || ($("#move-mail-search").value || "").trim().length >= 2) return;
     state.mailFolders = result.data || [];
     renderMoveFolders();
   } catch (error) {
+    if (loadId !== state.moveFolderSearchId) return;
     $("#move-mail-status").textContent = `Could not load folders: ${error.message}`;
   }
 }
@@ -1301,20 +1305,23 @@ function renderMoveFolders() {
 
 function scheduleMoveFolderSearch() {
   clearTimeout(state.moveFolderSearchTimer);
+  const searchId = ++state.moveFolderSearchId;
   const query = ($("#move-mail-search").value || "").trim();
   if (query.length < 2) {
     loadMailFolders();
     return;
   }
-  $("#move-mail-status").textContent = "Searching folder paths...";
+  $("#move-mail-status").textContent = "Searching deep folder paths; first search may take up to 30 seconds...";
   state.moveFolderSearchTimer = setTimeout(async () => {
     try {
       const result = await api(`/api/outlook/folders/search?q=${encodeURIComponent(query)}`);
+      if (searchId !== state.moveFolderSearchId) return;
       state.mailFolders = result.data || [];
       state.expandedMoveFolders = new Set();
       $("#move-mail-status").textContent = state.mailFolders.length ? "" : "No matching folders found.";
       renderMoveFolders();
     } catch (error) {
+      if (searchId !== state.moveFolderSearchId) return;
       $("#move-mail-status").textContent = `Search failed: ${error.message}`;
     }
   }, 400);

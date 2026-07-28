@@ -191,6 +191,7 @@ const state = {
     files: { data: [], error: null, updatedAt: null, fingerprint: "" },
     skills: { data: [], error: null, updatedAt: null, fingerprint: "" }
   },
+  folderIndex: { data: [], builtAt: 0, building: null },
   timers: []
 };
 
@@ -825,24 +826,49 @@ async function fetchMailFolderChildren(folderId, parentPath, depth = 1) {
 async function searchMailFolders(query) {
   const needle = String(query || "").trim().toLowerCase();
   if (!needle) return listMailFolders();
+  const index = await getMailFolderIndex();
+  return index
+    .filter(folder => `${folder.name || ""} ${folder.path || ""}`.toLowerCase().includes(needle))
+    .slice(0, 75);
+}
+
+async function getMailFolderIndex(force = false) {
+  const maxAgeMs = 10 * 60 * 1000;
+  if (!force && state.folderIndex.data.length && Date.now() - state.folderIndex.builtAt < maxAgeMs) {
+    return state.folderIndex.data;
+  }
+  if (!force && state.folderIndex.building) return state.folderIndex.building;
+  state.folderIndex.building = buildMailFolderIndex().finally(() => {
+    state.folderIndex.building = null;
+  });
+  return state.folderIndex.building;
+}
+
+async function buildMailFolderIndex() {
   const roots = await fetchMailFolders("/me/mailFolders?$top=100&$select=id,displayName,parentFolderId,totalItemCount,unreadItemCount,childFolderCount");
   const inbox = roots.find(folder => /inbox/i.test(folder.name));
   if (!inbox) return [];
-  const results = [];
-  const queue = [{ folder: inbox, path: inbox.name, depth: 0 }];
+  const rows = [];
+  let frontier = [{ ...inbox, path: inbox.name, depth: 0, wellKnown: false }];
+  const seen = new Set([inbox.id]);
   const started = Date.now();
-  while (queue.length && results.length < 50 && Date.now() - started < 25_000) {
-    const { folder, path: folderPath, depth } = queue.shift();
-    const haystack = `${folder.name} ${folderPath}`.toLowerCase();
-    if (haystack.includes(needle) && folder.id !== inbox.id) {
-      results.push({ ...folder, path: folderPath, depth, wellKnown: false });
+  for (let depth = 0; frontier.length && depth < 8 && rows.length < 2500 && Date.now() - started < 90_000; depth++) {
+    const expandable = frontier.filter(folder => folder.childFolderCount);
+    const batches = await Promise.allSettled(expandable.map(folder => fetchMailFolderChildren(folder.id, folder.path || folder.name, (folder.depth || 0) + 1)));
+    const next = [];
+    for (const batch of batches) {
+      if (batch.status !== "fulfilled") continue;
+      for (const child of batch.value) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        rows.push(child);
+        next.push(child);
+      }
     }
-    if (folder.childFolderCount && depth < 8) {
-      const children = await fetchMailFolderChildren(folder.id, folderPath, depth + 1).catch(() => []);
-      for (const child of children) queue.push({ folder: child, path: child.path, depth: child.depth });
-    }
+    frontier = next;
   }
-  return results;
+  state.folderIndex = { data: rows, builtAt: Date.now(), building: null };
+  return rows;
 }
 
 async function moveMessage(id, destinationId) {
