@@ -868,6 +868,49 @@ a.small {
   background: var(--cp-surface-soft);
 }
 
+.reply-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.reply-menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.reply-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.reply-menu > summary::after {
+  content: " ▾";
+  font-size: 0.7rem;
+}
+
+.reply-menu-options {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  display: grid;
+  gap: 4px;
+  min-width: 112px;
+  padding: 6px;
+  border: 1px solid var(--cp-border);
+  border-radius: 10px;
+  background: var(--cp-panel-strong);
+  box-shadow: var(--cp-shadow);
+}
+
+.reply-menu:not([open]) .reply-menu-options {
+  display: none;
+}
+
+.reply-menu-options button {
+  justify-content: flex-start;
+  width: 100%;
+}
+
 .meeting-item {
   position: relative;
 }

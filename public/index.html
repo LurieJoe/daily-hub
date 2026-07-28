@@ -14,7 +14,7 @@
   <title>Daily Hub</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <script>
-    window.DAILY_HUB_VERSION = "20260728-1523";
+    window.DAILY_HUB_VERSION = "20260728-1749";
     try {
       const key = "daily-hub-loaded-version";
       const current = localStorage.getItem(key);
@@ -26,7 +26,7 @@
       }
     } catch {}
   </script>
-  <link rel="stylesheet" href="/styles.css?v=20260728-1523">
+  <link rel="stylesheet" href="/styles.css?v=20260728-1749">
 </head>
 <body>
   <header class="app-header">
@@ -332,6 +332,7 @@
       <label class="label" for="email-body">Message</label>
       <textarea id="email-body" class="textarea" rows="9" placeholder="Write your email..."></textarea>
       <div class="reply-actions">
+        <button type="button" class="ghost" id="email-compose">AI Compose</button>
         <button type="button" class="ghost" id="email-rewrite">Rewrite with AI</button>
         <span id="email-status" class="muted"></span>
       </div>
@@ -464,6 +465,6 @@
   </dialog>
 
   <div id="toast" class="toast"></div>
-  <script src="/app.js?v=20260728-1523"></script>
+  <script src="/app.js?v=20260728-1749"></script>
 </body>
 </html>

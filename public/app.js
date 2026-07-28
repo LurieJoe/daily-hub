@@ -18,6 +18,7 @@ const state = {
   pendingMeetingResponse: null,
   pendingMoveMessage: null,
   selectedTodayMeeting: null,
+  emailComposeContext: null,
   mailFolders: [],
   reply: null
 };
@@ -213,7 +214,14 @@ function renderOutlook() {
           <button class="small ghost" data-meeting-response="${encodeURIComponent(message.id)}" data-response="tentative">Maybe</button>
           <button class="small ghost" data-meeting-response="${encodeURIComponent(message.id)}" data-response="decline">Decline</button>
         ` : `
-          <button class="small primary" data-outlook-reply="${encodeURIComponent(message.id)}">Reply</button>
+          <details class="reply-menu">
+            <summary class="small primary">Reply</summary>
+            <div class="reply-menu-options">
+              <button class="small ghost" data-outlook-reply="${encodeURIComponent(message.id)}">Reply</button>
+              <button class="small ghost" data-outlook-reply-all="${encodeURIComponent(message.id)}">Reply All</button>
+              <button class="small ghost" data-outlook-forward="${encodeURIComponent(message.id)}">Forward</button>
+            </div>
+          </details>
         `}
         ${message.isRead ? "" : `<button class="small ghost" data-outlook-read="${encodeURIComponent(message.id)}">${message.isDeletedMeetingUpdate ? "Dismiss update" : "Mark read"}</button>`}
         <button class="small ghost" data-outlook-open="${encodeURIComponent(message.id)}">Open</button>
@@ -954,15 +962,15 @@ async function composeReply() {
   } finally {
     button.disabled = false;
   }
+}
 
-  function appendAiSignature(text, kind) {
-    const signature = kind === "outlook"
-      ? state.config?.automation?.outlookSignature
-      : state.config?.automation?.teamsSignature;
-    if (!signature?.trim()) return text;
-    if (String(text || "").includes(signature.trim())) return text;
-    return `${String(text || "").trim()}\n\n${signature.trim()}`;
-  }
+function appendAiSignature(text, kind) {
+  const signature = kind === "outlook"
+    ? state.config?.automation?.outlookSignature
+    : state.config?.automation?.teamsSignature;
+  if (!signature?.trim()) return text;
+  if (String(text || "").includes(signature.trim())) return text;
+  return `${String(text || "").trim()}\n\n${signature.trim()}`;
 }
 
 async function sendReply() {
@@ -1011,6 +1019,7 @@ async function sendReply() {
 }
 
 function openEmailModal(to = "", name = "") {
+  state.emailComposeContext = null;
   $("#email-to").value = to;
   $("#email-subject").value = "";
   $("#email-body").value = "";
@@ -1018,7 +1027,18 @@ function openEmailModal(to = "", name = "") {
   $("#email-dialog").showModal();
 }
 
+async function openOutlookReplyAll(id) {
+  const message = state.outlook.find(item => item.id === id && item.toRecipients) || await api(`/api/outlook/messages/${encodeURIComponent(id)}`);
+  openEmailReplyAll(message);
+}
+
+async function openOutlookForward(id) {
+  const message = state.outlook.find(item => item.id === id && item.body) || await api(`/api/outlook/messages/${encodeURIComponent(id)}`);
+  openEmailForward(message);
+}
+
 function openEmailReplyAll(message) {
+  state.emailComposeContext = { mode: "replyAll", messageId: message.id, message };
   const recipients = new Set();
   const fromAddress = message.from?.address;
   if (fromAddress) recipients.add(fromAddress);
@@ -1034,12 +1054,56 @@ function openEmailReplyAll(message) {
 }
 
 function openEmailForward(message) {
+  state.emailComposeContext = { mode: "forward", messageId: message.id, message };
   const body = cleanForwardedText(message.body?.content || message.preview || "");
   $("#email-to").value = "";
   $("#email-subject").value = `Fwd: ${message.subject || ""}`.replace(/^Fwd:\s*Fwd:\s*/i, "Fwd: ");
   $("#email-body").value = `\n\n---------- Forwarded message ---------\nFrom: ${message.from?.name || message.from?.address || ""}\nDate: ${message.receivedDateTime ? new Date(message.receivedDateTime).toLocaleString() : ""}\nSubject: ${message.subject || ""}\n\n${body}`;
   $("#email-status").textContent = "Forward draft. Add recipients before sending.";
   $("#email-dialog").showModal();
+}
+
+async function composeEmailDraft() {
+  const button = $("#email-compose");
+  const context = state.emailComposeContext;
+  button.disabled = true;
+  $("#email-status").textContent = "Composing...";
+  try {
+    let draft = "";
+    if (context?.messageId) {
+      const instruction = context.mode === "forward"
+        ? "Write a short forwarding note for this email. Do not include the forwarded header or original email body."
+        : "Write a concise reply-all response to this email.";
+      const result = await api(`/api/outlook/messages/${encodeURIComponent(context.messageId)}/compose`, {
+        method: "POST",
+        body: JSON.stringify({ instruction })
+      });
+      draft = result.draft || "";
+    } else {
+      const result = await api("/api/ai/rewrite", {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "email",
+          text: $("#email-body").value || $("#email-subject").value || "Draft a concise professional email."
+        })
+      });
+      draft = result.draft || "";
+    }
+    if (context?.mode === "forward") {
+      const existing = $("#email-body").value;
+      const separator = existing.indexOf("---------- Forwarded message ---------");
+      $("#email-body").value = separator >= 0
+        ? `${appendAiSignature(draft, "outlook")}\n\n${existing.slice(separator)}`
+        : appendAiSignature(draft, "outlook");
+    } else {
+      $("#email-body").value = appendAiSignature(draft, "outlook");
+    }
+    $("#email-status").textContent = "AI draft ready. Review before sending.";
+  } catch (error) {
+    $("#email-status").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function sendNewEmail() {
@@ -1547,6 +1611,7 @@ function bindEvents() {
   $("#email-new").addEventListener("click", () => openEmailModal());
   $("#email-send").addEventListener("click", sendNewEmail);
   $("#email-cancel").addEventListener("click", () => $("#email-dialog").close());
+  $("#email-compose").addEventListener("click", composeEmailDraft);
   $("#email-rewrite").addEventListener("click", () => rewriteCompose("email"));
   $("#mail-view-reply").addEventListener("click", () => {
     if (!state.openMail) return;
@@ -1623,7 +1688,7 @@ function bindEvents() {
     if (chat && !event.target.closest("[data-chat-pin]")) openChat(chat);
 
     const outlookRow = event.target.closest("[data-outlook-row]")?.dataset.outlookRow;
-    if (outlookRow && !event.target.closest("button")) openMail(decodeURIComponent(outlookRow));
+    if (outlookRow && !event.target.closest("button, summary, a, .reply-menu")) openMail(decodeURIComponent(outlookRow));
 
     const todayMeeting = event.target.closest("[data-today-meeting]")?.dataset.todayMeeting;
     if (todayMeeting && !event.target.closest("a, button")) openTodayMeeting(decodeURIComponent(todayMeeting));
@@ -1645,6 +1710,12 @@ function bindEvents() {
 
     const replyId = event.target.closest("[data-outlook-reply]")?.dataset.outlookReply;
     if (replyId) openOutlookReply(decodeURIComponent(replyId));
+
+    const replyAllId = event.target.closest("[data-outlook-reply-all]")?.dataset.outlookReplyAll;
+    if (replyAllId) openOutlookReplyAll(decodeURIComponent(replyAllId));
+
+    const forwardId = event.target.closest("[data-outlook-forward]")?.dataset.outlookForward;
+    if (forwardId) openOutlookForward(decodeURIComponent(forwardId));
 
     const readId = event.target.closest("[data-outlook-read]")?.dataset.outlookRead;
     if (readId) markRead(decodeURIComponent(readId));
