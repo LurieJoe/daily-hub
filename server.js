@@ -1473,12 +1473,13 @@ function launchCopilotSkill({ skill, filePath = "", context = "" }) {
   if (filePath) promptParts.push(`File path:\n${filePath}`);
   const args = ["-i", promptParts.join("\n\n")];
   if (filePath) args.push("--add-dir", path.dirname(filePath));
-  const child = spawn(COPILOT_EXE, args, {
+  const child = spawn("wt.exe", ["new-tab", "--title", `Copilot /${skill}`, COPILOT_EXE, ...args], {
     detached: true,
     stdio: "ignore",
     windowsHide: false
   });
   child.unref();
+  return { ok: true, runtime: "copilot", terminal: "wt.exe", executable: COPILOT_EXE };
 }
 
 async function prepareScoutSkill({ skill, filePath = "", context = "" }) {
@@ -2326,8 +2327,7 @@ async function routeApi(req, res, url) {
     if (body.runtime === "scout") {
       return sendJson(res, 200, await prepareScoutSkill(body));
     }
-    launchCopilotSkill(body);
-    sendJson(res, 200, { ok: true, runtime: "copilot" });
+    sendJson(res, 200, launchCopilotSkill(body));
     return;
   }
 
