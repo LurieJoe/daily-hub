@@ -2041,6 +2041,7 @@ function initTileLayout() {
     isCompacting = true;
     const gap = grid;
     const maxWidth = Math.max(dashboard.clientWidth || window.innerWidth || 0, 320);
+    const placed = [];
     const ordered = tiles
       .map((tile, index) => ({
         tile,
@@ -2048,28 +2049,38 @@ function initTileLayout() {
         layout: currentTileLayout(tile)
       }))
       .sort((a, b) => (a.layout.y - b.layout.y) || (a.layout.x - b.layout.x) || (a.index - b.index));
-    let nextY = gap;
-    let nextX = gap;
-    let rowHeight = 0;
     const nextLayout = {};
     for (const item of ordered) {
       const width = snap(Math.max(280, item.layout.width));
       const height = snap(Math.max(120, item.layout.height));
-      if (nextX > gap && nextX + width > maxWidth - gap) {
-        nextX = gap;
-        nextY += rowHeight + gap;
-        rowHeight = 0;
-      }
-      const x = snap(nextX);
-      const y = snap(nextY);
+      const { x, y } = findPackedPosition(width, height, placed, maxWidth, gap);
       applyTileLayout(item.tile, { x, y, width, height });
       nextLayout[item.tile.dataset.tile] = { x, y, width, height };
-      nextX = x + width + gap;
-      rowHeight = Math.max(rowHeight, height);
+      placed.push({ x, y, width, height });
     }
     if (save) writeLayout(nextLayout);
     updateDashboardHeight();
     requestAnimationFrame(() => { isCompacting = false; });
+  }
+
+  function findPackedPosition(width, height, placed, maxWidth, gap) {
+    const maxX = Math.max(gap, snap(maxWidth - width - gap));
+    const bottoms = placed.map(item => item.y + item.height + gap);
+    const searchLimit = snap(Math.max(gap, ...bottoms, 4000));
+    for (let y = gap; y <= searchLimit; y += grid) {
+      for (let x = gap; x <= maxX; x += grid) {
+        const candidate = { x, y, width, height };
+        if (!placed.some(item => rectanglesOverlap(candidate, item, gap))) return { x, y };
+      }
+    }
+    return { x: gap, y: searchLimit + gap };
+  }
+
+  function rectanglesOverlap(a, b, gap) {
+    return a.x < b.x + b.width + gap &&
+      a.x + a.width + gap > b.x &&
+      a.y < b.y + b.height + gap &&
+      a.y + a.height + gap > b.y;
   }
 
   function overlaps(tile, x, y, width, height) {
