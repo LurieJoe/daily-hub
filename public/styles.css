@@ -868,6 +868,31 @@ a.small {
   background: var(--cp-surface-soft);
 }
 
+.meeting-item {
+  position: relative;
+}
+
+.meeting-item[data-tooltip]:hover::after,
+.meeting-item[data-tooltip]:focus-within::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  left: 8px;
+  top: calc(100% - 2px);
+  z-index: 20;
+  max-width: min(520px, 92vw);
+  padding: 4px 7px;
+  border: 1px solid var(--cp-border-strong);
+  border-radius: 4px;
+  background: var(--cp-panel-strong);
+  box-shadow: var(--cp-shadow);
+  color: var(--cp-text);
+  font-size: 0.8rem;
+  font-weight: 400;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .item.unread {
   border-left: 4px solid var(--cp-accent);
 }

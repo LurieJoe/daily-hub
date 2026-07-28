@@ -16,6 +16,9 @@ const state = {
   selectedChannelMessage: null,
   selectedChannelThread: null,
   pendingMeetingResponse: null,
+  pendingMoveMessage: null,
+  selectedTodayMeeting: null,
+  mailFolders: [],
   reply: null
 };
 
@@ -66,7 +69,8 @@ async function openChannelMessage(messageId, teamId, channelId) {
   } catch {
     // fall back to cached root message
   }
-  const messages = [thread.root || message, ...(thread.replies || [])];
+  const root = thread.root?.content ? thread.root : message;
+  const messages = [root, ...(thread.replies || [])];
   state.selectedChannelThread = messages;
   $("#teams-conversation").innerHTML = `
     <div class="item">
@@ -164,6 +168,8 @@ async function loadConfig() {
   state.config = await api("/api/config");
   $("#outlook-mode").value = state.config.automation.outlook;
   $("#teams-mode").value = state.config.automation.teams;
+  $("#outlook-signature").value = state.config.automation.outlookSignature || "";
+  $("#teams-signature").value = state.config.automation.teamsSignature || "";
 }
 
 async function loadOutlook() {
@@ -171,6 +177,7 @@ async function loadOutlook() {
   try {
     const result = await api("/api/outlook/messages");
     state.outlook = result.data || [];
+    seedEmailSuggestionFallbacks();
     renderOutlook();
     hydrateMeetingDetails();
     loadEmailSuggestions();
@@ -194,6 +201,7 @@ function renderOutlook() {
         <span class="time">${timeAgo(message.receivedDateTime)}</span>
       </div>
       <div class="item-subtitle">${escapeHtml(message.subject)}</div>
+      ${message.isDeletedMeetingUpdate ? `<div class="item-subtitle meeting-line">Updated meeting surfaced from Deleted Items</div>` : ""}
       ${meetingTimeLine(message) ? `<div class="item-subtitle meeting-line">${escapeHtml(meetingTimeLine(message))}</div>` : ""}
       ${renderEmailSuggestion(message)}
       <div class="item-preview">${escapeHtml(message.preview)}</div>
@@ -207,9 +215,9 @@ function renderOutlook() {
         ` : `
           <button class="small primary" data-outlook-reply="${encodeURIComponent(message.id)}">Reply</button>
         `}
-        ${message.isRead ? "" : `<button class="small ghost" data-outlook-read="${encodeURIComponent(message.id)}">Mark read</button>`}
+        ${message.isRead ? "" : `<button class="small ghost" data-outlook-read="${encodeURIComponent(message.id)}">${message.isDeletedMeetingUpdate ? "Dismiss update" : "Mark read"}</button>`}
         <button class="small ghost" data-outlook-open="${encodeURIComponent(message.id)}">Open</button>
-        <button class="small ghost" data-outlook-delete="${encodeURIComponent(message.id)}">Delete</button>
+        ${message.isDeletedMeetingUpdate ? "" : `<button class="small ghost" data-outlook-delete="${encodeURIComponent(message.id)}">Delete</button>`}
       </div>
     </article>
   `).join("") : `<div class="empty inbox-zero"><strong>${escapeHtml(emptyMessage)}</strong><span>🎈</span></div>`;
@@ -267,13 +275,101 @@ function graphDateClient(eventDateTime) {
 function renderEmailSuggestion(message) {
   const suggestion = state.emailSuggestions[message.id];
   if (!suggestion) return "";
+  const action = normalizeSuggestionAction(suggestion.action);
+  const showApply = action !== "Respond";
   return `
     <div class="recommendation">
-      <span class="recommendation-action">${escapeHtml(suggestion.action || "Review")}</span>
-      <span>${escapeHtml(suggestion.reason || "")}</span>
+      <span>${escapeHtml(suggestionSentence(action, suggestion.reason))}</span>
+      ${showApply ? `<button class="small primary icon-action recommendation-apply" data-suggestion-apply="${encodeURIComponent(message.id)}" title="${escapeHtml(suggestionApplyTitle(action))}">✓</button>` : ""}
       <button class="small ghost icon-action" data-suggestion-teach="${encodeURIComponent(message.id)}" title="Teach why this is wrong">?</button>
     </div>
   `;
+}
+
+function normalizeSuggestionAction(action) {
+  const normalized = String(action || "Review").toLowerCase();
+  if (normalized.includes("delete")) return "Delete";
+  if (normalized.includes("remove")) return "Remove";
+  if (normalized.includes("respond") || normalized.includes("meeting")) return "Respond";
+  if (normalized.includes("move") || normalized.includes("file")) return "Move";
+  if (normalized.includes("read")) return "Read";
+  if (normalized.includes("reply") || normalized.includes("action")) return "Action";
+  return "Review";
+}
+
+function suggestionSentence(action, reason = "") {
+  const cleanReason = String(reason || "").replace(/\.$/, "");
+  const phrase = {
+    Delete: "can be deleted",
+    Remove: "can be removed",
+    Respond: "needs a meeting response",
+    Move: "should be moved",
+    Read: "can be marked read",
+    Action: "needs a reply/action",
+    Review: "needs review"
+  }[action] || "needs review";
+  return cleanReason ? `${cleanReason}; ${phrase}.` : `This message ${phrase}.`;
+}
+
+function suggestionApplyTitle(action) {
+  return {
+    Delete: "Move this message to Deleted Items",
+    Remove: "Remove the canceled meeting",
+    Respond: "Use Accept, Maybe, or Decline",
+    Move: "Choose a folder to move this message",
+    Read: "Mark this message read",
+    Action: "Open a reply draft"
+  }[action] || "Apply recommendation";
+}
+
+function fallbackEmailSuggestion(message) {
+  if (message.isDeletedMeetingUpdate) {
+    return { action: "Respond", confidence: "high", reason: "This meeting update was in Deleted Items; review it so your calendar reflects the latest details." };
+  }
+  if (message.isMeetingCancellation) {
+    return { action: "Remove", confidence: "high", reason: "This meeting was canceled and can be removed from your calendar and inbox." };
+  }
+  if (message.isMeetingRequest) {
+    return { action: "Respond", confidence: "high", reason: "This is a meeting request; review your availability and respond with Accept, Maybe, or Decline." };
+  }
+  if (isMarketingEmail(message)) {
+    return { action: "Delete", confidence: "high", reason: "Looks like a third-party marketing email or newsletter." };
+  }
+  const text = emailSignalText(message);
+  if (/\?|can you|please|review|approve|need|action|required|follow up|respond|request/.test(text)) {
+    return { action: "Action", confidence: "medium", reason: "Looks like it may need a response or follow-up." };
+  }
+  if (/invoice|expense|travel|receipt|amex|american express/.test(text)) {
+    return { action: "Move", confidence: "medium", reason: "Looks like a finance/receipt message that may belong in a folder." };
+  }
+  return { action: "Read", confidence: "low", reason: "No strong signal; read or archive after review." };
+}
+
+function emailSignalText(message) {
+  return [
+    message.from?.name,
+    message.from?.address,
+    message.subject,
+    message.preview
+  ].filter(Boolean).join(" ").toLowerCase();
+}
+
+function isMarketingEmail(message) {
+  const text = emailSignalText(message);
+  const directMarketing = /unsubscribe|newsletter|digest|promotion|marketing|sale|discount|sponsored|advertisement|webinar|whitepaper|e[- ]?book|register now|booth|expo|conference|black hat|meet (us|.+) at|demo|trial|secure your data|ai investments|customer story|case study/.test(text);
+  if (directMarketing) return true;
+  const sender = `${message.from?.name || ""} ${message.from?.address || ""}`.toLowerCase();
+  return /(no[- ]?reply|noreply|marketing|newsletter|events?|the .+ team)/.test(sender)
+    && /learn|meet|join|register|discover|protect|secure|announce|update|guide|event|webinar|demo|offer/.test(text);
+}
+
+function seedEmailSuggestionFallbacks() {
+  const currentIds = new Set(state.outlook.map(message => message.id));
+  const existing = Object.fromEntries(
+    Object.entries(state.emailSuggestions).filter(([id]) => currentIds.has(id))
+  );
+  const fallbacks = Object.fromEntries(state.outlook.map(message => [message.id, fallbackEmailSuggestion(message)]));
+  state.emailSuggestions = { ...fallbacks, ...existing };
 }
 
 async function loadEmailSuggestions() {
@@ -283,7 +379,11 @@ async function loadEmailSuggestions() {
   }
   try {
     const result = await api("/api/outlook/suggestions");
-    state.emailSuggestions = result.suggestions || {};
+    const suggestions = result.suggestions || {};
+    for (const message of state.outlook) {
+      if (message.isMeetingRequest || message.isMeetingCancellation || isMarketingEmail(message)) suggestions[message.id] = fallbackEmailSuggestion(message);
+    }
+    state.emailSuggestions = suggestions;
     renderOutlook();
   } catch {
     // Suggestions are assistive; keep inbox usable if AI fails.
@@ -322,13 +422,11 @@ function renderTeams() {
       </article>
     `;
   };
-  const collapsed = localStorage.getItem("daily-hub-teams-chats-collapsed") === "1";
-  $("#teams-chats-caret").textContent = collapsed ? "▶" : "▼";
-  $("#teams-list").classList.toggle("hidden", collapsed);
-  $("#teams-list").innerHTML = state.teams.length ? `
-    ${oneOnOne.length ? `<h3 class="section-title">1:1 chats</h3>${oneOnOne.map(renderChat).join("")}` : ""}
-    ${otherChats.length ? `<h3 class="section-title">Other chats</h3>${otherChats.map(renderChat).join("")}` : ""}
-  ` : `<p class="empty">No recent chats returned.</p>`;
+  renderTeamsSection("oneonone", "oneOnOne", oneOnOne, renderChat, "No 1:1 chats returned.");
+  renderTeamsSection("other", "other", otherChats, renderChat, "No group or meeting chats returned.");
+  const channelsCollapsed = teamsSectionCollapsed("channels");
+  $("#teams-channels-caret").textContent = channelsCollapsed ? "▶" : "▼";
+  $("#channels-list").classList.toggle("hidden", channelsCollapsed);
   $("#channels-list").innerHTML = state.channels.length ? state.channels.map(channel => `
     <article class="item">
       <div class="item-title">
@@ -345,6 +443,18 @@ function renderTeams() {
   `).join("") : `<p class="empty">No followed channels. Click Channels to choose.</p>`;
 }
 
+function teamsSectionCollapsed(section) {
+  return localStorage.getItem(`daily-hub-teams-${section}-collapsed`) === "1";
+}
+
+function renderTeamsSection(key, section, items, renderer, empty) {
+  const collapsed = teamsSectionCollapsed(section);
+  $(`#teams-${key}-caret`).textContent = collapsed ? "▶" : "▼";
+  const list = $(`#teams-${key}-list`);
+  list.classList.toggle("hidden", collapsed);
+  list.innerHTML = items.length ? items.map(renderer).join("") : `<p class="empty">${escapeHtml(empty)}</p>`;
+}
+
 function stripHtml(value = "") {
   const div = document.createElement("div");
   div.innerHTML = value;
@@ -353,7 +463,16 @@ function stripHtml(value = "") {
 }
 
 function formatTeamsOutbound(value = "") {
-  return String(value || "").replace(/\r?\n/g, "<br>");
+  return String(value || "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>\s*<p[^>]*>/gi, "\n\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&#039;/g, "'")
+    .trim();
 }
 
 function cleanForwardedText(value = "") {
@@ -463,7 +582,7 @@ async function loadToday() {
 
 function renderToday() {
   const meetingItem = meeting => `
-    <article class="item ${meeting.hasConflict ? "conflict" : ""}">
+    <article class="item meeting-item ${meeting.hasConflict ? "conflict" : ""}" aria-label="${escapeHtml(meetingHoverText(meeting))}" data-tooltip="${escapeHtml(meetingHoverText(meeting))}" data-today-meeting="${encodeURIComponent(meeting.id)}">
       <div class="item-title">
         <span>${meeting.hasConflict ? "⚠️ " : ""}${escapeHtml(meeting.subject)}</span>
         <span class="time">${meeting.isAllDay ? "All day" : formatEventTime(meeting.start)}</span>
@@ -471,7 +590,7 @@ function renderToday() {
       <div class="item-subtitle">${escapeHtml(meeting.hasConflict ? "Conflict · " : "")}${escapeHtml(meeting.location || meeting.organizer || meeting.showAs || "")}</div>
       <div class="item-actions">
         ${meeting.onlineMeetingUrl ? `<a class="small ghost" href="${escapeHtml(meeting.onlineMeetingUrl)}" target="_blank" rel="noreferrer">Join</a>` : ""}
-        ${meeting.onlineMeetingUrl || meeting.webLink ? `<a class="small ghost" href="${escapeHtml(meeting.webLink || meeting.onlineMeetingUrl)}" target="_blank" rel="noreferrer">Chat</a>` : ""}
+        ${meeting.onlineMeetingUrl ? `<a class="small ghost" href="${escapeHtml(meeting.onlineMeetingUrl)}" target="_blank" rel="noreferrer">Chat</a>` : ""}
         ${meeting.webLink ? `<a class="small ghost" href="${escapeHtml(meeting.webLink)}" target="_blank" rel="noreferrer">Open</a>` : ""}
       </div>
     </article>
@@ -500,6 +619,35 @@ function renderToday() {
       </div>
     </article>
   `).join("") : `<p class="empty">No tasks yet.</p>`;
+}
+
+function meetingHoverText(meeting) {
+  const subject = meeting.subject || "Meeting";
+  const location = meeting.location || (meeting.isOnlineMeeting ? "Microsoft Teams Meeting" : "");
+  const suffix = location ? ` (${location})` : "";
+  if (meeting.isAllDay) return `All day ${subject}${suffix}`;
+  const start = formatEventTime(meeting.start);
+  const end = formatEventTime(meeting.end);
+  const range = start && end ? `${start}-${end}` : start || end || "Time unavailable";
+  return `${range} ${subject}${suffix}`;
+}
+
+function openTodayMeeting(id) {
+  const meetings = [...(state.today.meetingsToday || []), ...(state.today.meetingsTomorrow || [])];
+  const meeting = meetings.find(item => item.id === id);
+  if (!meeting) return;
+  state.selectedTodayMeeting = meeting;
+  $("#today-event-title").textContent = meeting.subject || "Meeting";
+  $("#today-event-meta").textContent = meetingHoverText(meeting);
+  $("#today-event-location").textContent = [meeting.location, meeting.organizer ? `Organizer: ${meeting.organizer}` : ""].filter(Boolean).join(" · ");
+  $("#today-event-body").textContent = meeting.preview || "No additional details were included.";
+  $("#today-event-join").classList.toggle("hidden", !meeting.onlineMeetingUrl);
+  $("#today-event-join").href = meeting.onlineMeetingUrl || "#";
+  $("#today-event-chat").classList.toggle("hidden", !meeting.onlineMeetingUrl);
+  $("#today-event-chat").href = meeting.onlineMeetingUrl || "#";
+  $("#today-event-open").classList.toggle("hidden", !meeting.webLink);
+  $("#today-event-open").href = meeting.webLink || "#";
+  $("#today-event-dialog").showModal();
 }
 
 function formatEventTime(eventDateTime) {
@@ -799,17 +947,27 @@ async function composeReply() {
           }
         : { instruction: $("#reply-instruction").value })
     });
-    $("#reply-body").value = result.draft || "";
+    $("#reply-body").value = appendAiSignature(result.draft || "", state.reply.kind);
     $("#compose-status").textContent = "Review and edit before sending.";
   } catch (error) {
     $("#compose-status").textContent = error.message;
   } finally {
     button.disabled = false;
   }
+
+  function appendAiSignature(text, kind) {
+    const signature = kind === "outlook"
+      ? state.config?.automation?.outlookSignature
+      : state.config?.automation?.teamsSignature;
+    if (!signature?.trim()) return text;
+    if (String(text || "").includes(signature.trim())) return text;
+    return `${String(text || "").trim()}\n\n${signature.trim()}`;
+  }
 }
 
 async function sendReply() {
   if (!state.reply) return;
+  const sendButton = $("#reply-send");
   const content = $("#reply-body").value.trim();
   if (!content) {
     toast("Write or compose a reply first.");
@@ -827,21 +985,29 @@ async function sendReply() {
     ? { comment: content }
     : state.reply.kind === "channel"
       ? {
-          teamId: state.reply.context.teamId,
-          channelId: state.reply.context.channelId,
-          messageId: state.reply.context.id,
+          teamId: state.reply.context.message.teamId,
+          channelId: state.reply.context.message.channelId,
+          messageId: state.reply.context.message.id,
           content: formatTeamsOutbound(content)
         }
       : state.reply.kind === "direct"
         ? { email: state.reply.context.directEmail, content: formatTeamsOutbound(content) }
       : { content: formatTeamsOutbound(content) };
-  await api(path, { method: "POST", body: JSON.stringify(body) });
-  $("#reply-dialog").close();
-  toast("Reply sent.");
-  if (state.reply.kind === "outlook") loadOutlook();
-  if (state.reply.kind === "teams") openChat(state.reply.id);
-  if (state.reply.kind === "direct") loadTeams();
-  if (state.reply.kind === "channel") loadTeams();
+  $("#compose-status").textContent = "Sending...";
+  sendButton.disabled = true;
+  try {
+    await api(path, { method: "POST", body: JSON.stringify(body) });
+    $("#reply-dialog").close();
+    toast("Reply sent.");
+    if (state.reply.kind === "outlook") loadOutlook();
+    if (state.reply.kind === "teams") openChat(state.reply.id);
+    if (state.reply.kind === "direct") loadTeams();
+    if (state.reply.kind === "channel") loadTeams();
+  } catch (error) {
+    $("#compose-status").textContent = `Send failed: ${error.message}`;
+  } finally {
+    sendButton.disabled = false;
+  }
 }
 
 function openEmailModal(to = "", name = "") {
@@ -926,7 +1092,7 @@ async function quickComposeTeams() {
       body: JSON.stringify({ intent })
     });
     openChatModal(result.person.email, result.person.displayName);
-    $("#chat-body").value = result.draft || "";
+    $("#chat-body").value = appendAiSignature(result.draft || "", "teams");
     $("#chat-status").textContent = "Review before sending.";
   } catch (error) {
     $("#teams-status").textContent = "Error";
@@ -942,7 +1108,7 @@ async function rewriteCompose(kind) {
   statusEl.textContent = "Rewriting...";
   try {
     const result = await api("/api/ai/rewrite", { method: "POST", body: JSON.stringify({ kind, text }) });
-    bodyEl.value = result.draft || text;
+    bodyEl.value = appendAiSignature(result.draft || text, kind === "email" ? "outlook" : "teams");
     statusEl.textContent = "Review before sending.";
   } catch (error) {
     statusEl.textContent = error.message;
@@ -955,11 +1121,73 @@ async function markRead(id) {
   loadOutlook();
 }
 
-async function deleteMail(id) {
-  if (!confirm("Move this message to Deleted Items?")) return;
+async function deleteMail(id, options = {}) {
+  if (!options.skipConfirm && !confirm("Move this message to Deleted Items?")) return;
   await api(`/api/outlook/messages/${encodeURIComponent(id)}/delete`, { method: "POST", body: "{}" });
   toast("Deleted.");
   loadOutlook();
+}
+
+async function applyEmailSuggestion(id) {
+  const suggestion = state.emailSuggestions[id];
+  const action = normalizeSuggestionAction(suggestion?.action);
+  if (action === "Delete") return deleteMail(id, { skipConfirm: true });
+  if (action === "Remove") return processCancellation(id);
+  if (action === "Read") return markRead(id);
+  if (action === "Action") return openOutlookReply(id);
+  if (action === "Move") return openMoveMail(id);
+  return openMail(id);
+}
+
+async function openMoveMail(id) {
+  const message = state.outlook.find(item => item.id === id) || state.openMail || {};
+  state.pendingMoveMessage = { id, subject: message.subject || "message" };
+  $("#move-mail-subject").textContent = message.subject || "Choose a destination folder.";
+  $("#move-mail-status").textContent = "";
+  $("#move-mail-folder").innerHTML = `
+    <option value="archive">Archive</option>
+    <option value="junkemail">Junk Email</option>
+    <option value="deleteditems">Deleted Items</option>
+  `;
+  $("#move-mail-dialog").showModal();
+  loadMailFolders();
+}
+
+async function loadMailFolders() {
+  try {
+    const result = await api("/api/outlook/folders");
+    state.mailFolders = result.data || [];
+    const fixed = new Set(["archive", "junkemail", "deleteditems"]);
+    const folderOptions = state.mailFolders
+      .filter(folder => !fixed.has(String(folder.name || "").toLowerCase().replace(/\s+/g, "")))
+      .map(folder => `<option value="${escapeHtml(folder.id)}">${escapeHtml(folder.name)}</option>`)
+      .join("");
+    $("#move-mail-folder").insertAdjacentHTML("beforeend", folderOptions);
+  } catch (error) {
+    $("#move-mail-status").textContent = `Could not load folders: ${error.message}`;
+  }
+}
+
+async function moveMail() {
+  const pending = state.pendingMoveMessage;
+  if (!pending) return;
+  const folderId = $("#move-mail-folder").value;
+  $("#move-mail-status").textContent = "Moving...";
+  $("#move-mail-apply").disabled = true;
+  try {
+    await api(`/api/outlook/messages/${encodeURIComponent(pending.id)}/move`, {
+      method: "POST",
+      body: JSON.stringify({ destinationId: folderId })
+    });
+    $("#move-mail-dialog").close();
+    state.pendingMoveMessage = null;
+    toast("Moved.");
+    loadOutlook();
+  } catch (error) {
+    $("#move-mail-status").textContent = `Move failed: ${error.message}`;
+  } finally {
+    $("#move-mail-apply").disabled = false;
+  }
 }
 
 async function respondMeeting(id, response) {
@@ -1114,6 +1342,8 @@ async function saveSettings() {
     body: JSON.stringify({
       outlook: $("#outlook-mode").value,
       teams: $("#teams-mode").value,
+      outlookSignature: $("#outlook-signature").value,
+      teamsSignature: $("#teams-signature").value,
       allowAutoSend: false
     })
   });
@@ -1275,7 +1505,9 @@ function connectEvents() {
     const data = JSON.parse(event.data);
     if (data.tile === "outlook") {
       state.outlook = data.data || [];
+      seedEmailSuggestionFallbacks();
       renderOutlook();
+      loadEmailSuggestions();
       toast("Outlook updated.");
     }
     if (data.tile === "teams") {
@@ -1350,11 +1582,13 @@ function bindEvents() {
   $("#task-add").addEventListener("click", addTask);
   $("#files-hidden-open").addEventListener("click", showHiddenFiles);
   $("#channels-open").addEventListener("click", openChannelPicker);
-  $("#teams-chats-toggle").addEventListener("click", () => {
-    const next = localStorage.getItem("daily-hub-teams-chats-collapsed") !== "1";
-    localStorage.setItem("daily-hub-teams-chats-collapsed", next ? "1" : "0");
+  document.querySelectorAll("[data-teams-section-toggle]").forEach(button => button.addEventListener("click", () => {
+    const section = button.dataset.teamsSectionToggle;
+    const key = `daily-hub-teams-${section}-collapsed`;
+    const next = localStorage.getItem(key) !== "1";
+    localStorage.setItem(key, next ? "1" : "0");
     renderTeams();
-  });
+  }));
   $("#channel-search").addEventListener("input", renderChannelBrowser);
   $("#shortcut-add").addEventListener("click", addShortcut);
   $("#shortcut-browse").addEventListener("click", browseShortcut);
@@ -1391,6 +1625,9 @@ function bindEvents() {
     const outlookRow = event.target.closest("[data-outlook-row]")?.dataset.outlookRow;
     if (outlookRow && !event.target.closest("button")) openMail(decodeURIComponent(outlookRow));
 
+    const todayMeeting = event.target.closest("[data-today-meeting]")?.dataset.todayMeeting;
+    if (todayMeeting && !event.target.closest("a, button")) openTodayMeeting(decodeURIComponent(todayMeeting));
+
     const meetingResponse = event.target.closest("[data-meeting-response]");
     if (meetingResponse) respondMeeting(decodeURIComponent(meetingResponse.dataset.meetingResponse), meetingResponse.dataset.response);
 
@@ -1399,6 +1636,9 @@ function bindEvents() {
 
     const teachSuggestion = event.target.closest("[data-suggestion-teach]")?.dataset.suggestionTeach;
     if (teachSuggestion) teachEmailSuggestion(decodeURIComponent(teachSuggestion));
+
+    const applySuggestion = event.target.closest("[data-suggestion-apply]")?.dataset.suggestionApply;
+    if (applySuggestion) applyEmailSuggestion(decodeURIComponent(applySuggestion));
 
     const chatPin = event.target.closest("[data-chat-pin]");
     if (chatPin) pinChat(chatPin.dataset.chatPin, chatPin.dataset.pinAction);
@@ -1414,6 +1654,12 @@ function bindEvents() {
 
     const deleteId = event.target.closest("[data-outlook-delete]")?.dataset.outlookDelete;
     if (deleteId) deleteMail(decodeURIComponent(deleteId));
+
+    if (event.target.closest("#move-mail-apply")) moveMail();
+    if (event.target.closest("#move-mail-cancel")) {
+      state.pendingMoveMessage = null;
+      $("#move-mail-dialog").close();
+    }
 
     if (event.target.closest("#teams-reply")) openTeamsReply();
     if (event.target.closest("#channel-reply")) openChannelReply();

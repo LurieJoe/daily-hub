@@ -12,6 +12,8 @@
   "automation": {
     "outlook": "suggest",
     "teams": "suggest",
+    "outlookSignature": "--Joe.\nSent by Joe's AI assistant on his behalf.",
+    "teamsSignature": "--Sent by Joe's AI Assistant on his behalf.",
     "allowAutoSend": false
   }
 }

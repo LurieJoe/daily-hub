@@ -13,7 +13,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Daily Hub</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/styles.css">
+  <script>
+    window.DAILY_HUB_VERSION = "20260728-1300";
+    try {
+      const key = "daily-hub-loaded-version";
+      const current = localStorage.getItem(key);
+      if (current && current !== window.DAILY_HUB_VERSION && !location.search.includes("v=" + window.DAILY_HUB_VERSION)) {
+        localStorage.setItem(key, window.DAILY_HUB_VERSION);
+        location.replace(location.pathname + "?v=" + window.DAILY_HUB_VERSION);
+      } else {
+        localStorage.setItem(key, window.DAILY_HUB_VERSION);
+      }
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="/styles.css?v=20260728-1300">
 </head>
 <body>
   <header class="app-header">
@@ -78,9 +91,11 @@
             <input id="teams-quick" class="input" placeholder="Send message to Aaron asking about his weekend">
             <button class="primary small" id="teams-quick-compose">AI compose chat</button>
           </div>
-          <button class="section-toggle" id="teams-chats-toggle">Chats <span id="teams-chats-caret">▼</span></button>
-          <div class="list compact" id="teams-list"></div>
-          <h3 class="section-title">Followed channels</h3>
+          <button class="section-toggle" data-teams-section-toggle="oneOnOne">1:1 Chats <span id="teams-oneonone-caret">▼</span></button>
+          <div class="list compact" id="teams-oneonone-list"></div>
+          <button class="section-toggle" data-teams-section-toggle="other">Other Chats <span id="teams-other-caret">▼</span></button>
+          <div class="list compact" id="teams-other-list"></div>
+          <button class="section-toggle" data-teams-section-toggle="channels">Followed Channels <span id="teams-channels-caret">▼</span></button>
           <div class="list compact" id="channels-list"></div>
         </div>
         <div class="conversation" id="teams-conversation">
@@ -277,6 +292,10 @@
         <option value="suggest">Suggest for review</option>
         <option value="auto" disabled>Auto-send later</option>
       </select>
+      <label class="label" for="outlook-signature">Outlook AI signature</label>
+      <textarea id="outlook-signature" class="textarea" rows="3" placeholder="Optional signature appended to AI-composed Outlook replies"></textarea>
+      <label class="label" for="teams-signature">Teams AI signature</label>
+      <textarea id="teams-signature" class="textarea" rows="3" placeholder="Optional signature appended to AI-composed Teams replies"></textarea>
       <div class="dialog-footer">
         <button type="button" class="primary" id="settings-save">Save</button>
       </div>
@@ -367,6 +386,26 @@
     </form>
   </dialog>
 
+  <dialog id="move-mail-dialog">
+    <form method="dialog" class="dialog-card narrow">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">Outlook</p>
+          <h2>Move message</h2>
+        </div>
+        <button class="ghost small icon-action" value="cancel" title="Close">×</button>
+      </div>
+      <p class="muted" id="move-mail-subject">Choose a destination folder.</p>
+      <label class="label" for="move-mail-folder">Folder</label>
+      <select id="move-mail-folder" class="input"></select>
+      <p class="muted" id="move-mail-status"></p>
+      <div class="dialog-footer">
+        <button type="button" class="ghost" id="move-mail-cancel">Cancel</button>
+        <button type="button" class="primary" id="move-mail-apply">Move</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="hidden-files-dialog">
     <form method="dialog" class="dialog-card narrow">
       <div class="dialog-header">
@@ -377,6 +416,26 @@
         <button class="ghost small icon-action" value="cancel" title="Close">×</button>
       </div>
       <div class="list compact" id="hidden-files-list"></div>
+    </form>
+  </dialog>
+
+  <dialog id="today-event-dialog">
+    <form method="dialog" class="dialog-card mail-reader">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">Calendar</p>
+          <h2 id="today-event-title">Meeting</h2>
+        </div>
+        <button class="ghost small icon-action" value="cancel" title="Close">×</button>
+      </div>
+      <div class="item-subtitle" id="today-event-meta"></div>
+      <div class="item-subtitle" id="today-event-location"></div>
+      <div class="mail-body" id="today-event-body"></div>
+      <div class="dialog-footer">
+        <a class="ghost hidden" id="today-event-join" target="_blank" rel="noreferrer">Join</a>
+        <a class="ghost hidden" id="today-event-chat" target="_blank" rel="noreferrer">Chat</a>
+        <a class="ghost hidden" id="today-event-open" target="_blank" rel="noreferrer">Open in Outlook</a>
+      </div>
     </form>
   </dialog>
 
@@ -405,6 +464,6 @@
   </dialog>
 
   <div id="toast" class="toast"></div>
-  <script src="/app.js"></script>
+  <script src="/app.js?v=20260728-1300"></script>
 </body>
 </html>

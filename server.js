@@ -29,6 +29,7 @@ const TRUST_DATA_FILES = [
 ];
 const WORKIQ = path.join(os.homedir(), ".scout", "bin", "workiq.cmd");
 const AGENCY_URL = "http://127.0.0.1:9100/";
+const AGENCY_EXE = path.join(process.env.APPDATA || "", "agency", "CurrentVersion", "agency.exe");
 const WORKIQ_RUNNER = "C:\\Program Files (x86)\\Microsoft Scout\\node-runner.exe";
 const WORKIQ_NODE = "C:\\Program Files (x86)\\Microsoft Scout\\resources\\node\\node.exe";
 const WORKIQ_WRAPPER = path.join(os.homedir(), ".scout", "bin", "workiq-wrapper.cjs");
@@ -47,6 +48,8 @@ const DEFAULT_CONFIG = {
   automation: {
     outlook: "suggest",
     teams: "suggest",
+    outlookSignature: "",
+    teamsSignature: "",
     allowAutoSend: false
   }
 };
@@ -382,17 +385,52 @@ function normalizeMessage(message) {
     isRead: Boolean(message.isRead),
     importance: message.importance || "normal",
     conversationId: message.conversationId || "",
-    webLink: message.webLink || ""
+    webLink: message.webLink || "",
+    sourceFolder: message.sourceFolder || "inbox",
+    isDeletedMeetingUpdate: Boolean(message.isDeletedMeetingUpdate)
   };
 }
 
 async function fetchOutlook() {
+  const [inboxData, deletedUpdates] = await Promise.all([
+    workiqJson([
+      "fetch",
+      "--urls",
+      "/me/mailFolders/inbox/messages?$top=25&$orderby=receivedDateTime desc"
+    ]),
+    fetchDeletedMeetingUpdates().catch(() => [])
+  ]);
+  const inboxMessages = (inboxData.value || []).map(message => normalizeMessage({ ...message, sourceFolder: "inbox" }));
+  const byId = new Map([...deletedUpdates, ...inboxMessages].map(message => [message.id, message]));
+  const merged = [...byId.values()].sort((a, b) => new Date(b.receivedDateTime || 0) - new Date(a.receivedDateTime || 0));
+  return enrichOutlookMeetingDetails(merged);
+}
+
+async function fetchDeletedMeetingUpdates() {
   const data = await workiqJson([
     "fetch",
     "--urls",
-    "/me/mailFolders/inbox/messages?$top=25&$orderby=receivedDateTime desc"
+    "/me/mailFolders/deleteditems/messages?$top=30&$orderby=receivedDateTime desc"
   ]);
-  return enrichOutlookMeetingDetails((data.value || []).map(normalizeMessage));
+  const candidates = (data.value || [])
+    .filter(message => !message.isRead && String(message["@odata.type"] || "").includes("eventMessageRequest"))
+    .slice(0, 8);
+  const detailed = await Promise.allSettled(candidates.map(async message => {
+    const detail = await fetchMessage(message.id);
+    return {
+      ...detail,
+      sourceFolder: "deleteditems",
+      isDeletedMeetingUpdate: isMeetingUpdateMessage(detail)
+    };
+  }));
+  return detailed
+    .filter(result => result.status === "fulfilled" && result.value.isDeletedMeetingUpdate)
+    .map(result => result.value);
+}
+
+function isMeetingUpdateMessage(message) {
+  const type = String(message.meetingRequestType || "").toLowerCase();
+  return type.includes("update") || Boolean(message.previousStartDateTime || message.previousEndDateTime || message.previousLocation);
 }
 
 async function enrichOutlookMeetingDetails(messages) {
@@ -455,19 +493,74 @@ async function respondToMeetingMessage(messageId, response, sendResponse, commen
   const action = actionMap[response];
   if (!action) throw new Error("Invalid meeting response");
   const { event } = await resolveEventForMeetingMessage(messageId);
-  await workiq([
-    "do-action",
-    "--url",
-    `/me/events/${graphId(event.id)}/${action}`,
-    "--body",
-    JSON.stringify({ sendResponse: Boolean(sendResponse), comment: comment || "" })
-  ]);
+  try {
+    await workiq([
+      "do-action",
+      "--url",
+      `/me/events/${graphId(event.id)}/${action}`,
+      "--body",
+      JSON.stringify({ sendResponse: Boolean(sendResponse), comment: comment || "" })
+    ]);
+  } catch (error) {
+    if (!/405|Method Not Allowed/i.test(error.message)) throw error;
+    await respondToMeetingViaOutlookCom(message, response, sendResponse, comment);
+  }
   await removeMessageFromInbox(messageId).catch(() => updateMessage(messageId, { isRead: true }));
   setTimeout(() => {
     refreshCache("today", fetchTodaySummary).catch(() => {});
     refreshCache("outlook", fetchOutlook).catch(() => {});
   }, 0);
   return { ok: true };
+}
+
+function respondToMeetingViaOutlookCom(message, response, sendResponse, comment = "") {
+  const responseMap = { tentative: 2, accept: 3, decline: 4 };
+  const responseType = responseMap[response];
+  if (!responseType) throw new Error("Invalid Outlook meeting response");
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    "$outlook = New-Object -ComObject Outlook.Application",
+    "$ns = $outlook.GetNamespace('MAPI')",
+    "$inbox = $ns.GetDefaultFolder(6)",
+    "$items = $inbox.Items",
+    "$items.Sort('[ReceivedTime]', $true)",
+    "$targetSubject = $env:DAILY_HUB_MEETING_SUBJECT",
+    "$targetStart = [datetime]::Parse($env:DAILY_HUB_MEETING_START)",
+    "$found = $null",
+    "for ($i = 1; $i -le [Math]::Min($items.Count, 100); $i++) {",
+    "  $m = $items.Item($i)",
+    "  if (($m.MessageClass -like 'IPM.Schedule.Meeting.Request*') -and ($m.Subject -eq $targetSubject)) {",
+    "    try { $appt = $m.GetAssociatedAppointment($true); if ([Math]::Abs(($appt.Start - $targetStart).TotalMinutes) -le 10) { $found = $m; break } } catch {}",
+    "  }",
+    "}",
+    "if (-not $found) { throw 'Meeting request not found in Outlook inbox' }",
+    "$appt = $found.GetAssociatedAppointment($true)",
+    "$resp = $appt.Respond([int]$env:DAILY_HUB_RESPONSE_TYPE, $true)",
+    "if ($env:DAILY_HUB_SEND_RESPONSE -eq '1') {",
+    "  if ($env:DAILY_HUB_COMMENT) { $resp.Body = $env:DAILY_HUB_COMMENT + \"`r`n`r`n\" + $resp.Body }",
+    "  $resp.Send()",
+    "} else {",
+    "  $appt.Respond([int]$env:DAILY_HUB_RESPONSE_TYPE, $false) | Out-Null",
+    "}",
+    "$found.Delete()"
+  ].join("; ");
+  return new Promise((resolve, reject) => {
+    const child = spawn("powershell.exe", ["-STA", "-NoProfile", "-Command", script], {
+      windowsHide: true,
+      env: {
+        ...process.env,
+        DAILY_HUB_MEETING_SUBJECT: message.subject || "",
+        DAILY_HUB_MEETING_START: graphDate(message.startDateTime)?.toISOString() || "",
+        DAILY_HUB_RESPONSE_TYPE: String(responseType),
+        DAILY_HUB_SEND_RESPONSE: sendResponse ? "1" : "0",
+        DAILY_HUB_COMMENT: comment || ""
+      }
+    });
+    let stderr = "";
+    child.stderr.on("data", chunk => { stderr += chunk; });
+    child.on("error", reject);
+    child.on("exit", code => code === 0 ? resolve() : reject(new Error(stderr.trim() || `Outlook meeting response failed (${code})`)));
+  });
 }
 
 async function processMeetingCancellation(messageId) {
@@ -492,10 +585,19 @@ async function saveEmailFeedback(rows) {
 }
 
 function fallbackEmailSuggestion(message) {
-  const text = `${message.from?.name || ""} ${message.subject || ""} ${message.preview || ""}`.toLowerCase();
-  if (/unsubscribe|newsletter|digest|promotion|sale|discount|receipt|notification|no[- ]?reply|noreply/.test(text)) {
-    return { action: "Delete", confidence: "medium", reason: "Looks like a notification, promotion, or low-action message." };
+  if (message.isDeletedMeetingUpdate) {
+    return { action: "Respond", confidence: "high", reason: "This meeting update was in Deleted Items; review it so your calendar reflects the latest details." };
   }
+  if (message.isMeetingCancellation) {
+    return { action: "Remove", confidence: "high", reason: "This meeting was canceled and can be removed from your calendar and inbox." };
+  }
+  if (message.isMeetingRequest) {
+    return { action: "Respond", confidence: "high", reason: "This is a meeting request; review your availability and respond with Accept, Maybe, or Decline." };
+  }
+  if (isMarketingEmail(message)) {
+    return { action: "Delete", confidence: "high", reason: "Looks like a third-party marketing email or newsletter." };
+  }
+  const text = emailSignalText(message);
   if (/\?|can you|please|review|approve|need|action|required|follow up|respond/.test(text)) {
     return { action: "Action", confidence: "medium", reason: "Looks like it may need a response or follow-up." };
   }
@@ -505,28 +607,63 @@ function fallbackEmailSuggestion(message) {
   return { action: "Read", confidence: "low", reason: "No strong signal; read or archive after review." };
 }
 
+function emailSignalText(message) {
+  return [
+    message.from?.name,
+    message.from?.address,
+    message.subject,
+    message.preview
+  ].filter(Boolean).join(" ").toLowerCase();
+}
+
+function isMarketingEmail(message) {
+  const text = emailSignalText(message);
+  const directMarketing = /unsubscribe|newsletter|digest|promotion|marketing|sale|discount|sponsored|advertisement|webinar|whitepaper|e[- ]?book|register now|booth|expo|conference|black hat|meet (us|.+) at|demo|trial|secure your data|ai investments|customer story|case study/.test(text);
+  if (directMarketing) return true;
+  const sender = `${message.from?.name || ""} ${message.from?.address || ""}`.toLowerCase();
+  return /(no[- ]?reply|noreply|marketing|newsletter|events?|the .+ team)/.test(sender)
+    && /learn|meet|join|register|discover|protect|secure|announce|update|guide|event|webinar|demo|offer/.test(text);
+}
+
+function enforceEmailSuggestionPolicy(messages, suggestions) {
+  const next = { ...(suggestions || {}) };
+  for (const message of messages) {
+    if (message.isMeetingRequest || message.isMeetingCancellation || isMarketingEmail(message)) {
+      next[message.id] = fallbackEmailSuggestion(message);
+    } else if (!next[message.id]) {
+      next[message.id] = fallbackEmailSuggestion(message);
+    }
+  }
+  return next;
+}
+
 async function suggestEmailActions(messages) {
   const feedback = await getEmailFeedback();
   const compact = messages.slice(0, 25).map(message => ({
     id: message.id,
-    from: message.from?.name || message.from?.address || "",
+    from: message.from,
     subject: message.subject,
-    preview: message.preview
+    preview: message.preview,
+    isMeetingRequest: message.isMeetingRequest,
+    isMeetingCancellation: message.isMeetingCancellation,
+    meetingTime: message.meetingTimeText || message.startDateTime || null
   }));
   const prompt = [
     "Recommend one action for each email.",
-    "Allowed actions: Delete, Action, Move, Read.",
-    "Return only JSON: {\"suggestions\":{\"<id>\":{\"action\":\"Delete|Action|Move|Read\",\"confidence\":\"low|medium|high\",\"reason\":\"short reason\"}}}",
+    "Allowed actions: Delete, Action, Move, Read, Respond, Remove.",
+    "Policy: meeting requests are not regular email triage. For meeting requests use Respond. For meeting cancellations use Remove. Do not recommend Read/archive for meeting messages.",
+    "Policy: third-party marketing emails, vendor promotions, newsletters, webinars, conference/event promos, sponsored content, no-reply vendor announcements, and sales/demo outreach should be Delete unless the email clearly asks Joe personally for action.",
+    "Return only JSON: {\"suggestions\":{\"<id>\":{\"action\":\"Delete|Action|Move|Read|Respond|Remove\",\"confidence\":\"low|medium|high\",\"reason\":\"short reason\"}}}",
     "Use the feedback examples to avoid repeating mistakes.",
     JSON.stringify({ feedback: feedback.slice(0, 30), emails: compact }, null, 2)
   ].join("\n\n");
   try {
     const stdout = await workiqAsk(prompt, { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
     const parsed = extractJson(stdout);
-    return { suggestions: parsed.suggestions || {} };
+    return { suggestions: enforceEmailSuggestionPolicy(messages.slice(0, 25), parsed.suggestions || {}) };
   } catch {
     return {
-      suggestions: Object.fromEntries(compact.map(message => [message.id, fallbackEmailSuggestion(message)]))
+      suggestions: enforceEmailSuggestionPolicy(messages.slice(0, 25), {})
     };
   }
 }
@@ -539,6 +676,9 @@ async function fetchMessage(id) {
   }
   return {
     ...normalized,
+    previousStartDateTime: data.previousStartDateTime || null,
+    previousEndDateTime: data.previousEndDateTime || null,
+    previousLocation: data.previousLocation || null,
     toRecipients: data.toRecipients || [],
     ccRecipients: data.ccRecipients || [],
     body: data.body || { contentType: "text", content: data.bodyPreview || "" }
@@ -635,6 +775,36 @@ async function removeMessageFromInbox(id) {
     ]);
     return { ok: true, moved: true };
   }
+}
+
+async function listMailFolders() {
+  const data = await workiqJson([
+    "fetch",
+    "--urls",
+    "/me/mailFolders?$top=100&$select=id,displayName,parentFolderId,totalItemCount,unreadItemCount"
+  ]);
+  return (data.value || [])
+    .map(folder => ({
+      id: folder.id,
+      name: folder.displayName || folder.id,
+      unreadItemCount: folder.unreadItemCount || 0,
+      totalItemCount: folder.totalItemCount || 0
+    }))
+    .filter(folder => folder.id && folder.name)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function moveMessage(id, destinationId) {
+  const target = String(destinationId || "").trim();
+  if (!target) throw new Error("destinationId is required");
+  await workiq([
+    "do-action",
+    "--url",
+    `/me/messages/${graphId(id)}/move`,
+    "--body",
+    JSON.stringify({ destinationId: target })
+  ]);
+  return { ok: true, moved: true };
 }
 
 async function fetchTeams() {
@@ -743,19 +913,36 @@ function bodyText(value) {
 
 let agencyInitialized = false;
 let agencyRpcId = 0;
+let agencyRecycling = null;
 
 async function agencyCall(name, argumentsObject = {}) {
-  await ensureAgencyInitialized();
-  const response = await agencyRpc("tools/call", { name, arguments: argumentsObject });
+  try {
+    await ensureAgencyInitialized();
+    return parseAgencyToolResponse(await agencyRpc("tools/call", { name, arguments: argumentsObject }));
+  } catch (error) {
+    console.warn(`[teams] agency call ${name} failed, recycling proxy: ${error.message}`);
+    await recycleAgencyProxy();
+    await ensureAgencyInitialized();
+    return parseAgencyToolResponse(await agencyRpc("tools/call", { name, arguments: argumentsObject }));
+  }
+}
+
+function parseAgencyToolResponse(response) {
   const content = response?.result?.content || [];
   const text = content.find(part => part.text)?.text || "{}";
-  const parsed = JSON.parse(text);
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(text);
+  }
   if (parsed?.isError) throw new Error(parsed.error || text);
   return parsed;
 }
 
 async function ensureAgencyInitialized() {
   if (agencyInitialized) return;
+  await ensureAgencyListening();
   await agencyRpc("initialize", {
     protocolVersion: "2024-11-05",
     capabilities: {},
@@ -764,22 +951,109 @@ async function ensureAgencyInitialized() {
   agencyInitialized = true;
 }
 
-async function agencyRpc(method, params) {
-  const response = await fetch(AGENCY_URL, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: ++agencyRpcId, method, params })
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(text || `Agency HTTP ${response.status}`);
-  const payload = parseSseJson(text);
-  if (payload.error) throw new Error(payload.error.message || JSON.stringify(payload.error));
-  return payload;
+async function agencyRpc(method, params, timeoutMs = 30_000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(AGENCY_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++agencyRpcId, method, params }),
+      signal: controller.signal
+    });
+    const text = await response.text();
+    if (!response.ok) throw new Error(text || `Agency HTTP ${response.status}`);
+    const payload = parseSseJson(text);
+    if (payload.error) throw new Error(payload.error.message || JSON.stringify(payload.error));
+    return payload;
+  } catch (error) {
+    if (error.name === "AbortError") throw new Error(`Agency request timed out after ${timeoutMs / 1000}s`);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function parseSseJson(text) {
   const line = String(text).split(/\r?\n/).find(row => row.startsWith("data:"));
   return JSON.parse((line ? line.slice(5) : text).trim());
+}
+
+async function ensureAgencyListening() {
+  if (await isAgencyListening()) return;
+  await startAgencyProxy();
+  await waitForAgency();
+}
+
+function isAgencyListening() {
+  return new Promise(resolve => {
+    const socket = require("net").createConnection({ host: "127.0.0.1", port: 9100, timeout: 1000 }, () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.on("error", () => resolve(false));
+    socket.on("timeout", () => {
+      socket.destroy();
+      resolve(false);
+    });
+  });
+}
+
+async function recycleAgencyProxy() {
+  if (agencyRecycling) return agencyRecycling;
+  agencyRecycling = (async () => {
+    agencyInitialized = false;
+    const pids = await agencyListenerPids();
+    for (const pid of pids) {
+      await execFilePromise("taskkill.exe", ["/F", "/PID", String(pid)]).catch(() => {});
+    }
+    await sleep(1000);
+    await startAgencyProxy();
+    await waitForAgency();
+  })().finally(() => {
+    agencyRecycling = null;
+  });
+  return agencyRecycling;
+}
+
+function agencyListenerPids() {
+  return execFilePromise("netstat.exe", ["-ano", "-p", "TCP"]).then(({ stdout }) => {
+    return [...new Set(stdout.split(/\r?\n/)
+      .filter(line => line.includes(":9100") && line.includes("LISTENING"))
+      .map(line => Number(line.trim().split(/\s+/).pop()))
+      .filter(Boolean))];
+  });
+}
+
+async function startAgencyProxy() {
+  if (!fs.existsSync(AGENCY_EXE)) throw new Error(`agency.exe not found at ${AGENCY_EXE}`);
+  const child = spawn(AGENCY_EXE, ["mcp", "teams", "--transport", "http", "--port", "9100"], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true
+  });
+  child.unref();
+}
+
+async function waitForAgency() {
+  for (let i = 0; i < 20; i++) {
+    if (await isAgencyListening()) return;
+    await sleep(500);
+  }
+  throw new Error("agency.exe did not start listening on port 9100");
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function execFilePromise(file, args) {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, { windowsHide: true }, (error, stdout, stderr) => {
+      if (error) reject(error);
+      else resolve({ stdout, stderr });
+    });
+  });
 }
 
 async function getFollowedChannels() {
@@ -898,17 +1172,10 @@ async function sendTeamsMessage(chatId, content) {
 }
 
 async function replyToChannelMessage({ teamId, channelId, messageId, content }) {
-  try {
-    await agencyCall("ReplyToChannelMessage", { teamId, channelId, messageId, content });
-  } catch {
-    await workiqJson([
-      "create",
-      "--url",
-      `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}/replies`,
-      "--body",
-      JSON.stringify({ body: { contentType: "html", content } })
-    ]);
+  if (!teamId || !channelId || !messageId) {
+    throw new Error("Missing channel reply target. Reopen the channel thread and try again.");
   }
+  await agencyCall("ReplyToChannelMessage", { teamId, channelId, messageId, content });
   return { ok: true };
 }
 
@@ -1263,7 +1530,7 @@ async function fetchCalendarDay(offsetDays) {
   const data = await workiqJson([
     "fetch",
     "--urls",
-    `/me/calendarView?startDateTime=${start}&endDateTime=${end}&$top=25&$orderby=start/dateTime`
+    `/me/calendarView?startDateTime=${start}&endDateTime=${end}&$top=25&$orderby=start/dateTime&$select=id,subject,start,end,isAllDay,showAs,location,organizer,isOnlineMeeting,onlineMeeting,onlineMeetingUrl,webLink,bodyPreview,body`
   ]);
   const targetDate = localIsoDate(offsetDays);
   const events = (data.value || []).map(event => ({
@@ -1276,8 +1543,9 @@ async function fetchCalendarDay(offsetDays) {
     location: event.location?.displayName || "",
     organizer: event.organizer?.emailAddress?.name || "",
     isOnlineMeeting: Boolean(event.isOnlineMeeting),
-    onlineMeetingUrl: event.onlineMeeting?.joinUrl || "",
-    webLink: event.webLink || ""
+    onlineMeetingUrl: event.onlineMeeting?.joinUrl || event.onlineMeetingUrl || parseTeamsJoinUrl(event.bodyPreview || event.body?.content || ""),
+    webLink: event.webLink || outlookCalendarItemUrl(event.id),
+    preview: cleanHtml(event.bodyPreview || event.body?.content || "")
   })).filter(event => {
     if (event.isAllDay) {
       const startDate = String(event.start?.dateTime || "").slice(0, 10);
@@ -1287,6 +1555,19 @@ async function fetchCalendarDay(offsetDays) {
     return localDateFromEvent(event.start) === targetDate;
   });
   return markConflicts(events);
+}
+
+function parseTeamsJoinUrl(value = "") {
+  const decoded = String(value)
+    .replace(/&amp;/g, "&")
+    .replace(/&#x3a;/gi, ":")
+    .replace(/&#58;/g, ":");
+  const match = decoded.match(/https:\/\/teams\.microsoft\.com\/(?:meet|l\/meetup-join)\/[^\s<>"']+/i);
+  return match ? match[0].replace(/[),.;]+$/, "") : "";
+}
+
+function outlookCalendarItemUrl(id) {
+  return id ? `https://outlook.office.com/calendar/item/${encodeURIComponent(id)}` : "";
 }
 
 function graphDate(eventDateTime) {
@@ -1634,6 +1915,8 @@ async function routeApi(req, res, url) {
     const next = {
       outlook: body.outlook || config.automation.outlook,
       teams: body.teams || config.automation.teams,
+      outlookSignature: String(body.outlookSignature ?? config.automation.outlookSignature ?? ""),
+      teamsSignature: String(body.teamsSignature ?? config.automation.teamsSignature ?? ""),
       allowAutoSend: Boolean(body.allowAutoSend && config.automation.allowAutoSend)
     };
     if (!["off", "suggest", "auto"].includes(next.outlook)) next.outlook = "suggest";
@@ -1647,6 +1930,11 @@ async function routeApi(req, res, url) {
   if (req.method === "GET" && url.pathname === "/api/outlook/messages") {
     await refreshCache("outlook", fetchOutlook);
     sendJson(res, 200, state.cache.outlook);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/outlook/folders") {
+    sendJson(res, 200, { data: await listMailFolders() });
     return;
   }
 
@@ -1683,7 +1971,7 @@ async function routeApi(req, res, url) {
     return;
   }
 
-  const messageMatch = url.pathname.match(/^\/api\/outlook\/messages\/(.+?)(?:\/(reply|read|delete|compose|meeting-respond|process-cancellation))?$/);
+  const messageMatch = url.pathname.match(/^\/api\/outlook\/messages\/(.+?)(?:\/(reply|read|delete|move|compose|meeting-respond|process-cancellation))?$/);
   if (messageMatch) {
     const id = decodeURIComponent(messageMatch[1]);
     const action = messageMatch[2];
@@ -1706,6 +1994,7 @@ async function routeApi(req, res, url) {
     if (req.method === "POST" && action === "reply") return sendJson(res, 200, await replyToMessage(id, body.comment || ""));
     if (req.method === "POST" && action === "read") return sendJson(res, 200, await updateMessage(id, { isRead: true }));
     if (req.method === "POST" && action === "delete") return sendJson(res, 200, await deleteMessage(id));
+    if (req.method === "POST" && action === "move") return sendJson(res, 200, await moveMessage(id, body.destinationId || body.folderId || body.folder));
     if (req.method === "POST" && action === "meeting-respond") return sendJson(res, 200, await respondToMeetingMessage(id, body.response, body.sendResponse, body.comment || ""));
     if (req.method === "POST" && action === "process-cancellation") return sendJson(res, 200, await processMeetingCancellation(id));
     if (req.method === "POST" && action === "compose") {
@@ -2066,7 +2355,12 @@ function serveStatic(req, res, url) {
       ".js": "text/javascript; charset=utf-8",
       ".svg": "image/svg+xml"
     }[ext] || "application/octet-stream";
-    res.writeHead(200, { "content-type": type });
+    res.writeHead(200, {
+      "content-type": type,
+      "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+      "pragma": "no-cache",
+      "expires": "0"
+    });
     res.end(content);
   });
 }
