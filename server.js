@@ -778,20 +778,48 @@ async function removeMessageFromInbox(id) {
 }
 
 async function listMailFolders() {
-  const data = await workiqJson([
-    "fetch",
-    "--urls",
-    "/me/mailFolders?$top=100&$select=id,displayName,parentFolderId,totalItemCount,unreadItemCount"
-  ]);
+  const roots = await fetchMailFolders("/me/mailFolders?$top=100&$select=id,displayName,parentFolderId,totalItemCount,unreadItemCount,childFolderCount");
+  const inbox = roots.find(folder => /inbox/i.test(folder.name));
+  const inboxChildren = inbox ? await fetchMailFolderChildren(inbox.id, inbox.name) : [];
+  const fixed = [
+    { id: "archive", name: "Archive", path: "Archive", depth: 0, wellKnown: true },
+    { id: "junkemail", name: "Junk Email", path: "Junk Email", depth: 0, wellKnown: true },
+    { id: "deleteditems", name: "Deleted Items", path: "Deleted Items", depth: 0, wellKnown: true }
+  ];
+  return [...fixed, ...inboxChildren].sort((a, b) => {
+    if (a.wellKnown !== b.wellKnown) return a.wellKnown ? -1 : 1;
+    return a.path.localeCompare(b.path);
+  });
+}
+
+async function fetchMailFolders(url) {
+  const data = await workiqJson(["fetch", "--urls", url]);
   return (data.value || [])
     .map(folder => ({
       id: folder.id,
       name: folder.displayName || folder.id,
+      parentFolderId: folder.parentFolderId || "",
       unreadItemCount: folder.unreadItemCount || 0,
-      totalItemCount: folder.totalItemCount || 0
+      totalItemCount: folder.totalItemCount || 0,
+      childFolderCount: folder.childFolderCount || 0
     }))
-    .filter(folder => folder.id && folder.name)
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .filter(folder => folder.id && folder.name);
+}
+
+async function fetchMailFolderChildren(folderId, parentPath, depth = 1) {
+  if (depth > 1) return [];
+  const children = await fetchMailFolders(`/me/mailFolders/${graphId(folderId)}/childFolders?$top=100&$select=id,displayName,parentFolderId,totalItemCount,unreadItemCount,childFolderCount`);
+  const rows = [];
+  for (const child of children.slice(0, 100)) {
+    const row = {
+      ...child,
+      path: `${parentPath} / ${child.name}`,
+      depth,
+      wellKnown: false
+    };
+    rows.push(row);
+  }
+  return rows;
 }
 
 async function moveMessage(id, destinationId) {

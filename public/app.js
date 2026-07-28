@@ -48,6 +48,7 @@ const DASHBOARD_LAYOUTS_KEY = "daily-hub-dashboard-layouts";
 const ACTIVE_DASHBOARD_LAYOUT_KEY = "daily-hub-active-dashboard-layout";
 const LEGACY_DASHBOARD_LAYOUT_KEY = "daily-hub-dashboard-freeform-layout";
 const LEGACY_DASHBOARD_COLLAPSED_KEY = "daily-hub-dashboard-collapsed-tiles";
+const RECENT_MOVE_FOLDERS_KEY = "daily-hub-recent-move-folders";
 
 function escapeHtml(value = "") {
   return String(value)
@@ -220,6 +221,7 @@ function renderOutlook() {
               <button class="small ghost" data-outlook-reply="${encodeURIComponent(message.id)}">Reply</button>
               <button class="small ghost" data-outlook-reply-all="${encodeURIComponent(message.id)}">Reply All</button>
               <button class="small ghost" data-outlook-forward="${encodeURIComponent(message.id)}">Forward</button>
+              <button class="small ghost" data-outlook-move="${encodeURIComponent(message.id)}">Move</button>
             </div>
           </details>
         `}
@@ -1208,11 +1210,9 @@ async function openMoveMail(id) {
   state.pendingMoveMessage = { id, subject: message.subject || "message" };
   $("#move-mail-subject").textContent = message.subject || "Choose a destination folder.";
   $("#move-mail-status").textContent = "";
-  $("#move-mail-folder").innerHTML = `
-    <option value="archive">Archive</option>
-    <option value="junkemail">Junk Email</option>
-    <option value="deleteditems">Deleted Items</option>
-  `;
+  $("#move-mail-search").value = "";
+  $("#move-mail-folder").value = "";
+  $("#move-mail-folder-list").innerHTML = `<p class="empty">Loading folders...</p>`;
   $("#move-mail-dialog").showModal();
   loadMailFolders();
 }
@@ -1221,21 +1221,51 @@ async function loadMailFolders() {
   try {
     const result = await api("/api/outlook/folders");
     state.mailFolders = result.data || [];
-    const fixed = new Set(["archive", "junkemail", "deleteditems"]);
-    const folderOptions = state.mailFolders
-      .filter(folder => !fixed.has(String(folder.name || "").toLowerCase().replace(/\s+/g, "")))
-      .map(folder => `<option value="${escapeHtml(folder.id)}">${escapeHtml(folder.name)}</option>`)
-      .join("");
-    $("#move-mail-folder").insertAdjacentHTML("beforeend", folderOptions);
+    renderMoveFolders();
   } catch (error) {
     $("#move-mail-status").textContent = `Could not load folders: ${error.message}`;
   }
+}
+
+function recentMoveFolders() {
+  try {
+    const rows = JSON.parse(localStorage.getItem(RECENT_MOVE_FOLDERS_KEY) || "[]");
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentMoveFolder(folder) {
+  const recent = recentMoveFolders().filter(item => item.id !== folder.id);
+  localStorage.setItem(RECENT_MOVE_FOLDERS_KEY, JSON.stringify([{ id: folder.id, path: folder.path || folder.name, name: folder.name }, ...recent].slice(0, 8)));
+}
+
+function renderMoveFolders() {
+  const query = ($("#move-mail-search").value || "").trim().toLowerCase();
+  const recentIds = recentMoveFolders().map(item => item.id);
+  const byId = new Map(state.mailFolders.map(folder => [folder.id, folder]));
+  const recent = recentIds.map(id => byId.get(id)).filter(Boolean);
+  const regular = state.mailFolders.filter(folder => !recentIds.includes(folder.id));
+  const rows = [...recent.map(folder => ({ ...folder, recent: true })), ...regular]
+    .filter(folder => {
+      const haystack = `${folder.name || ""} ${folder.path || ""}`.toLowerCase();
+      return !query || haystack.includes(query);
+    });
+  $("#move-mail-folder-list").innerHTML = rows.length ? rows.map(folder => `
+    <button type="button" class="move-folder-option ${$("#move-mail-folder").value === folder.id ? "selected" : ""}" data-move-folder-id="${escapeHtml(folder.id)}">
+      <span>${folder.recent ? "Recent · " : ""}${escapeHtml(folder.path || folder.name)}</span>
+      <span class="time">${folder.wellKnown ? "Mailbox" : "Inbox subfolder"}</span>
+    </button>
+  `).join("") : `<p class="empty">No matching folders.</p>`;
 }
 
 async function moveMail() {
   const pending = state.pendingMoveMessage;
   if (!pending) return;
   const folderId = $("#move-mail-folder").value;
+  const folder = state.mailFolders.find(item => item.id === folderId);
+  if (!folderId) return toast("Choose a folder first.");
   $("#move-mail-status").textContent = "Moving...";
   $("#move-mail-apply").disabled = true;
   try {
@@ -1244,6 +1274,7 @@ async function moveMail() {
       body: JSON.stringify({ destinationId: folderId })
     });
     $("#move-mail-dialog").close();
+    if (folder) saveRecentMoveFolder(folder);
     state.pendingMoveMessage = null;
     toast("Moved.");
     loadOutlook();
@@ -1613,6 +1644,7 @@ function bindEvents() {
   $("#email-cancel").addEventListener("click", () => $("#email-dialog").close());
   $("#email-compose").addEventListener("click", composeEmailDraft);
   $("#email-rewrite").addEventListener("click", () => rewriteCompose("email"));
+  $("#move-mail-search").addEventListener("input", renderMoveFolders);
   $("#mail-view-reply").addEventListener("click", () => {
     if (!state.openMail) return;
     $("#mail-view-dialog").close();
@@ -1717,6 +1749,9 @@ function bindEvents() {
     const forwardId = event.target.closest("[data-outlook-forward]")?.dataset.outlookForward;
     if (forwardId) openOutlookForward(decodeURIComponent(forwardId));
 
+    const moveId = event.target.closest("[data-outlook-move]")?.dataset.outlookMove;
+    if (moveId) openMoveMail(decodeURIComponent(moveId));
+
     const readId = event.target.closest("[data-outlook-read]")?.dataset.outlookRead;
     if (readId) markRead(decodeURIComponent(readId));
 
@@ -1727,6 +1762,11 @@ function bindEvents() {
     if (deleteId) deleteMail(decodeURIComponent(deleteId));
 
     if (event.target.closest("#move-mail-apply")) moveMail();
+    const moveFolder = event.target.closest("[data-move-folder-id]")?.dataset.moveFolderId;
+    if (moveFolder) {
+      $("#move-mail-folder").value = moveFolder;
+      renderMoveFolders();
+    }
     if (event.target.closest("#move-mail-cancel")) {
       state.pendingMoveMessage = null;
       $("#move-mail-dialog").close();

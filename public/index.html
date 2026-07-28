@@ -14,7 +14,7 @@
   <title>Daily Hub</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <script>
-    window.DAILY_HUB_VERSION = "20260728-1749";
+    window.DAILY_HUB_VERSION = "20260728-1805";
     try {
       const key = "daily-hub-loaded-version";
       const current = localStorage.getItem(key);
@@ -26,7 +26,7 @@
       }
     } catch {}
   </script>
-  <link rel="stylesheet" href="/styles.css?v=20260728-1749">
+  <link rel="stylesheet" href="/styles.css?v=20260728-1805">
 </head>
 <body>
   <header class="app-header">
@@ -397,8 +397,10 @@
         <button class="ghost small icon-action" value="cancel" title="Close">×</button>
       </div>
       <p class="muted" id="move-mail-subject">Choose a destination folder.</p>
-      <label class="label" for="move-mail-folder">Folder</label>
-      <select id="move-mail-folder" class="input"></select>
+      <label class="label" for="move-mail-search">Search Inbox subfolders</label>
+      <input id="move-mail-search" class="input" placeholder="Type a folder name">
+      <input id="move-mail-folder" type="hidden">
+      <div class="list compact move-folder-list" id="move-mail-folder-list"></div>
       <p class="muted" id="move-mail-status"></p>
       <div class="dialog-footer">
         <button type="button" class="ghost" id="move-mail-cancel">Cancel</button>
@@ -465,6 +467,6 @@
   </dialog>
 
   <div id="toast" class="toast"></div>
-  <script src="/app.js?v=20260728-1749"></script>
+  <script src="/app.js?v=20260728-1805"></script>
 </body>
 </html>
