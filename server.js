@@ -1469,6 +1469,7 @@ async function fetchSkills() {
 
 function launchCopilotSkill({ skill, filePath = "", context = "" }) {
   ensureCopilotSkillDirectoryRegistered();
+  ensureCopilotMcpServersRegistered();
   const promptParts = [`/${skill}`];
   if (context) promptParts.push(`Details:\n${context}`);
   if (filePath) promptParts.push(`File path:\n${filePath}`);
@@ -1490,6 +1491,19 @@ function ensureCopilotSkillDirectoryRegistered() {
     stdio: "ignore",
     windowsHide: true
   });
+}
+
+function ensureCopilotMcpServersRegistered() {
+  const servers = [
+    ["IntuneAdo", "npx", "-y", "@azure-devops/mcp", "msazure", "-d", "core", "work", "work-items"],
+    ["playwright", "npx", "-y", "@playwright/mcp@latest"]
+  ];
+  for (const [name, command, ...args] of servers) {
+    spawnSync(COPILOT_EXE, ["mcp", "add", name, "--", command, ...args], {
+      stdio: "ignore",
+      windowsHide: true
+    });
+  }
 }
 
 async function prepareScoutSkill({ skill, filePath = "", context = "" }) {
