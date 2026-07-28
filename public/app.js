@@ -202,7 +202,7 @@ function renderOutlook() {
   $("#outlook-list").innerHTML = state.outlook.length ? state.outlook.map(message => `
     <article class="item ${message.isRead ? "" : "unread"}" data-outlook-row="${encodeURIComponent(message.id)}">
       <div class="item-title">
-        <span>${escapeHtml(message.from.name)}</span>
+        <span>${escapeHtml(message.from.name)} ${renderMailBadges(message)}</span>
         <span class="time">${timeAgo(message.receivedDateTime)}</span>
       </div>
       <div class="item-subtitle">${escapeHtml(message.subject)}</div>
@@ -336,9 +336,14 @@ function suggestionApplyTitle(action) {
 }
 
 function fallbackEmailSuggestion(message) {
+  if (message.isMentioned) {
+    const customerSuffix = message.isCustomer ? " After responding, move it to the customer folder." : "";
+    return { action: "Action", confidence: "high", reason: `You were @mentioned, so this likely needs your attention.${customerSuffix}` };
+  }
   if (message.isDeletedMeetingUpdate) {
     return { action: "Respond", confidence: "high", reason: "This meeting update was in Deleted Items; review it so your calendar reflects the latest details." };
   }
+
   if (message.isMeetingCancellation) {
     return { action: "Remove", confidence: "high", reason: "This meeting was canceled and can be removed from your calendar and inbox." };
   }
@@ -356,6 +361,13 @@ function fallbackEmailSuggestion(message) {
     return { action: "Move", confidence: "medium", reason: "Looks like a finance/receipt message that may belong in a folder." };
   }
   return { action: "Read", confidence: "low", reason: "No strong signal; read or archive after review." };
+}
+
+function renderMailBadges(message) {
+  const badges = [];
+  if (message.isExternal) badges.push(`<span class="mail-badge external">External</span>`);
+  if (message.isMentioned) badges.push(`<span class="mail-badge mention" title="You were mentioned">@</span>`);
+  return badges.length ? `<span class="mail-badges">${badges.join("")}</span>` : "";
 }
 
 function emailSignalText(message) {
@@ -394,7 +406,7 @@ async function loadEmailSuggestions() {
     const result = await api("/api/outlook/suggestions");
     const suggestions = result.suggestions || {};
     for (const message of state.outlook) {
-      if (message.isMeetingRequest || message.isMeetingCancellation || isMarketingEmail(message)) suggestions[message.id] = fallbackEmailSuggestion(message);
+      if (message.isMentioned || message.isMeetingRequest || message.isMeetingCancellation || isMarketingEmail(message)) suggestions[message.id] = fallbackEmailSuggestion(message);
     }
     state.emailSuggestions = suggestions;
     renderOutlook();

@@ -365,7 +365,7 @@ function normalizeMessage(message) {
   const subject = message.subject || "(no subject)";
   const looksCanceled = /^canceled:/i.test(subject);
   const looksMeeting = odataType.includes("eventMessageRequest") || message.meetingMessageType === "meetingRequest";
-  return {
+  return applyMessageSignals({
     id: message.id,
     subject,
     odataType,
@@ -389,7 +389,31 @@ function normalizeMessage(message) {
     webLink: message.webLink || "",
     sourceFolder: message.sourceFolder || "inbox",
     isDeletedMeetingUpdate: Boolean(message.isDeletedMeetingUpdate)
+  }, message);
+}
+
+function applyMessageSignals(normalized, raw = {}) {
+  const text = `${normalized.preview || ""} ${raw.bodyPreview || ""} ${stripHtmlServer(raw.body?.content || "")}`.toLowerCase();
+  const fromAddress = normalized.from?.address || raw.from?.emailAddress?.address || "";
+  const isExternal = isExternalAddress(fromAddress);
+  const isMentioned = Boolean(normalized.isMentioned) || mentionsMe(text, raw);
+  return {
+    ...normalized,
+    isExternal,
+    isMentioned,
+    isCustomer: isExternal && !isMarketingEmail({ ...normalized, preview: text })
   };
+}
+
+function isExternalAddress(address = "") {
+  const value = String(address || "").toLowerCase();
+  return Boolean(value && !value.endsWith("@microsoft.com"));
+}
+
+function mentionsMe(text, raw = {}) {
+  const value = String(text || "").toLowerCase();
+  if (/@\s*joe\s+lurie/.test(value)) return true;
+  return false;
 }
 
 async function fetchOutlook() {
@@ -404,7 +428,23 @@ async function fetchOutlook() {
   const inboxMessages = (inboxData.value || []).map(message => normalizeMessage({ ...message, sourceFolder: "inbox" }));
   const byId = new Map([...deletedUpdates, ...inboxMessages].map(message => [message.id, message]));
   const merged = [...byId.values()].sort((a, b) => new Date(b.receivedDateTime || 0) - new Date(a.receivedDateTime || 0));
-  return enrichOutlookMeetingDetails(merged);
+  return enrichOutlookMessageSignals(await enrichOutlookMeetingDetails(merged));
+}
+
+async function enrichOutlookMessageSignals(messages) {
+  const enriched = [...messages];
+  await Promise.allSettled(enriched.slice(0, 12).map(async message => {
+    const detail = await fetchMessage(message.id);
+    Object.assign(message, {
+      isMentioned: detail.isMentioned,
+      isExternal: detail.isExternal,
+      isCustomer: detail.isCustomer,
+      preview: message.preview || detail.preview,
+      toRecipients: detail.toRecipients || [],
+      ccRecipients: detail.ccRecipients || []
+    });
+  }));
+  return enriched.map(message => applyMessageSignals(message));
 }
 
 async function fetchDeletedMeetingUpdates() {
@@ -586,6 +626,10 @@ async function saveEmailFeedback(rows) {
 }
 
 function fallbackEmailSuggestion(message) {
+  if (message.isMentioned) {
+    const customerSuffix = message.isCustomer ? " After responding, move it to the customer folder." : "";
+    return { action: "Action", confidence: "high", reason: `You were @mentioned, so this likely needs your attention.${customerSuffix}` };
+  }
   if (message.isDeletedMeetingUpdate) {
     return { action: "Respond", confidence: "high", reason: "This meeting update was in Deleted Items; review it so your calendar reflects the latest details." };
   }
@@ -629,7 +673,7 @@ function isMarketingEmail(message) {
 function enforceEmailSuggestionPolicy(messages, suggestions) {
   const next = { ...(suggestions || {}) };
   for (const message of messages) {
-    if (message.isMeetingRequest || message.isMeetingCancellation || isMarketingEmail(message)) {
+    if (message.isMentioned || message.isMeetingRequest || message.isMeetingCancellation || isMarketingEmail(message)) {
       next[message.id] = fallbackEmailSuggestion(message);
     } else if (!next[message.id]) {
       next[message.id] = fallbackEmailSuggestion(message);
@@ -645,6 +689,9 @@ async function suggestEmailActions(messages) {
     from: message.from,
     subject: message.subject,
     preview: message.preview,
+    isMentioned: message.isMentioned,
+    isExternal: message.isExternal,
+    isCustomer: message.isCustomer,
     isMeetingRequest: message.isMeetingRequest,
     isMeetingCancellation: message.isMeetingCancellation,
     meetingTime: message.meetingTimeText || message.startDateTime || null
