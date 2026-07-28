@@ -1864,6 +1864,7 @@ function initTileLayout() {
   const dashboard = $("#dashboard-view");
   const grid = 20;
   const tiles = [...dashboard.querySelectorAll(".tile[data-tile]")];
+  let isCompacting = false;
   const current = activeLayout();
   const savedLayout = current.layout || {};
   const collapsed = new Set(current.collapsed || []);
@@ -1875,7 +1876,9 @@ function initTileLayout() {
     setTileCollapsed(tile, collapsed.has(tile.dataset.tile), false);
     tile.querySelector(".tile-header")?.classList.add("drag-handle");
   });
+  compactDashboardLayout(false);
   const resizeObserver = new ResizeObserver(entries => {
+    if (isCompacting || tiles.some(tile => tile.classList.contains("dragging"))) return;
     const layout = readLayout();
     for (const entry of entries) {
       const tile = entry.target;
@@ -1887,6 +1890,7 @@ function initTileLayout() {
       };
     }
     writeLayout(layout);
+    compactDashboardLayout(true);
     updateDashboardHeight();
   });
   tiles.forEach(tile => resizeObserver.observe(tile));
@@ -1936,6 +1940,7 @@ function initTileLayout() {
     const layout = readLayout();
     layout[tile.dataset.tile] = currentTileLayout(tile);
     writeLayout(layout);
+    compactDashboardLayout(true);
     updateDashboardHeight();
   }
 
@@ -2030,6 +2035,41 @@ function initTileLayout() {
       }
     }
     return candidate;
+  }
+
+  function compactDashboardLayout(save) {
+    isCompacting = true;
+    const gap = grid;
+    const maxWidth = Math.max(dashboard.clientWidth || window.innerWidth || 0, 320);
+    const ordered = tiles
+      .map((tile, index) => ({
+        tile,
+        index,
+        layout: currentTileLayout(tile)
+      }))
+      .sort((a, b) => (a.layout.y - b.layout.y) || (a.layout.x - b.layout.x) || (a.index - b.index));
+    let nextY = gap;
+    let nextX = gap;
+    let rowHeight = 0;
+    const nextLayout = {};
+    for (const item of ordered) {
+      const width = snap(Math.max(280, item.layout.width));
+      const height = snap(Math.max(120, item.layout.height));
+      if (nextX > gap && nextX + width > maxWidth - gap) {
+        nextX = gap;
+        nextY += rowHeight + gap;
+        rowHeight = 0;
+      }
+      const x = snap(nextX);
+      const y = snap(nextY);
+      applyTileLayout(item.tile, { x, y, width, height });
+      nextLayout[item.tile.dataset.tile] = { x, y, width, height };
+      nextX = x + width + gap;
+      rowHeight = Math.max(rowHeight, height);
+    }
+    if (save) writeLayout(nextLayout);
+    updateDashboardHeight();
+    requestAnimationFrame(() => { isCompacting = false; });
   }
 
   function overlaps(tile, x, y, width, height) {
