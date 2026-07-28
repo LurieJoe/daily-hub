@@ -1494,16 +1494,36 @@ function ensureCopilotSkillDirectoryRegistered() {
 }
 
 function ensureCopilotMcpServersRegistered() {
-  const servers = [
-    ["IntuneAdo", "npx", "-y", "@azure-devops/mcp", "msazure", "-d", "core", "work", "work-items"],
-    ["playwright", "npx", "-y", "@playwright/mcp@latest"]
-  ];
-  for (const [name, command, ...args] of servers) {
-    spawnSync(COPILOT_EXE, ["mcp", "add", name, "--", command, ...args], {
+  const configPath = path.join(os.homedir(), ".copilot", "mcp-config.json");
+  let servers = {};
+  try {
+    servers = JSON.parse(fs.readFileSync(configPath, "utf8")).mcpServers || {};
+  } catch {
+    return;
+  }
+  for (const [name, server] of Object.entries(servers)) {
+    const args = copilotMcpAddArgs(name, server);
+    if (!args.length) continue;
+    spawnSync(COPILOT_EXE, args, {
       stdio: "ignore",
       windowsHide: true
     });
   }
+}
+
+function copilotMcpAddArgs(name, server) {
+  const type = String(server.type || server.transport || "stdio").toLowerCase();
+  const tools = Array.isArray(server.tools) ? server.tools.join(",") : server.tools;
+  const toolArgs = tools ? ["--tools", tools] : [];
+  const envArgs = Object.entries(server.env || {}).flatMap(([key, value]) => ["--env", `${key}=${value}`]);
+  const headerArgs = Object.entries(server.headers || {}).flatMap(([key, value]) => ["--header", `${key}: ${value}`]);
+  if ((type === "http" || type === "sse") && server.url) {
+    return ["mcp", "add", "--transport", type, ...toolArgs, ...headerArgs, name, server.url];
+  }
+  if ((type === "local" || type === "stdio") && server.command) {
+    return ["mcp", "add", ...toolArgs, ...envArgs, name, "--", server.command, ...(server.args || [])];
+  }
+  return [];
 }
 
 async function prepareScoutSkill({ skill, filePath = "", context = "" }) {
