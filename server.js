@@ -3,7 +3,7 @@ const fs = require("fs");
 const fsp = require("fs/promises");
 const path = require("path");
 const os = require("os");
-const { execFile, spawn } = require("child_process");
+const { execFile, spawn, spawnSync } = require("child_process");
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -1468,7 +1468,8 @@ async function fetchSkills() {
 }
 
 function launchCopilotSkill({ skill, filePath = "", context = "" }) {
-  const promptParts = [`Invoke the ${skill} skill.`];
+  ensureCopilotSkillDirectoryRegistered();
+  const promptParts = [`/${skill}`];
   if (context) promptParts.push(`Details:\n${context}`);
   if (filePath) promptParts.push(`File path:\n${filePath}`);
   const args = ["-i", promptParts.join("\n\n")];
@@ -1480,6 +1481,15 @@ function launchCopilotSkill({ skill, filePath = "", context = "" }) {
   });
   child.unref();
   return { ok: true, runtime: "copilot", terminal: "wt.exe", executable: COPILOT_EXE };
+}
+
+function ensureCopilotSkillDirectoryRegistered() {
+  const skillsDir = path.join(os.homedir(), ".copilot", "skills");
+  if (!fs.existsSync(skillsDir)) return;
+  spawnSync(COPILOT_EXE, ["skill", "add", skillsDir], {
+    stdio: "ignore",
+    windowsHide: true
+  });
 }
 
 async function prepareScoutSkill({ skill, filePath = "", context = "" }) {
