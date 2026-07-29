@@ -183,6 +183,7 @@ async function loadOutlook() {
   $("#outlook-status").textContent = "Refreshing...";
   try {
     const result = await api("/api/outlook/messages");
+    if (result.error) throw new Error(result.error);
     state.outlook = result.data || [];
     seedEmailSuggestionFallbacks();
     renderOutlook();
@@ -2136,8 +2137,6 @@ function initTileLayout() {
   const grid = 20;
   const tiles = [...dashboard.querySelectorAll(".tile[data-tile]")];
   let isCompacting = false;
-  let layoutInitialized = false;
-  let resizeTimer = null;
   const current = activeLayout();
   const savedLayout = current.layout || {};
   const collapsed = new Set(current.collapsed || []);
@@ -2150,15 +2149,7 @@ function initTileLayout() {
     tile.querySelector(".tile-header")?.classList.add("drag-handle");
   });
   const resizeObserver = new ResizeObserver(entries => {
-    if (!layoutInitialized || isCompacting || tiles.some(tile => tile.classList.contains("dragging"))) return;
-    const resizedTiles = entries
-      .map(entry => entry.target)
-      .filter(tile => tile.dataset.tile && !tile.classList.contains("dragging"));
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => {
-      if (!resizedTiles.length) return;
-      snapDashboardTiles(true);
-    }, 250);
+    if (isCompacting || tiles.some(tile => tile.classList.contains("dragging"))) return;
     for (const entry of entries) {
       const tile = entry.target;
       if (!tile.dataset.tile || tile.classList.contains("dragging")) continue;
@@ -2171,7 +2162,6 @@ function initTileLayout() {
   });
   tiles.forEach(tile => resizeObserver.observe(tile));
   updateDashboardHeight();
-  requestAnimationFrame(() => requestAnimationFrame(() => { layoutInitialized = true; }));
 
   function defaultTileLayout(tile, index) {
     const gap = grid;
