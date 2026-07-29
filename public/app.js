@@ -606,13 +606,16 @@ async function loadToday() {
 }
 
 function renderToday() {
-  const meetingItem = meeting => `
+  const meetingItem = meeting => {
+    const focus = focusRecommendationFor(meeting);
+    return `
     <article class="item meeting-item ${meeting.hasConflict ? "conflict" : ""}" aria-label="${escapeHtml(meetingHoverText(meeting))}" data-tooltip="${escapeHtml(meetingHoverText(meeting))}" data-today-meeting="${encodeURIComponent(meeting.id)}">
       <div class="item-title">
         <span>${meeting.hasConflict ? "⚠️ " : ""}${escapeHtml(meeting.subject)}</span>
         <span class="time">${meeting.isAllDay ? "All day" : formatEventTime(meeting.start)}</span>
       </div>
       <div class="item-subtitle">${escapeHtml(meeting.hasConflict ? "Conflict · " : "")}${escapeHtml(meeting.location || meeting.organizer || meeting.showAs || "")}</div>
+      ${focus ? `<ul class="prep-list focus-recommendations">${focus.bullets.map(bullet => `<li>${escapeHtml(bullet)}</li>`).join("")}</ul>` : ""}
       <div class="item-actions">
         ${meeting.onlineMeetingUrl ? `<a class="small ghost" href="${escapeHtml(meeting.onlineMeetingUrl)}" target="_blank" rel="noreferrer">Join</a>` : ""}
         ${meeting.onlineMeetingUrl ? `<a class="small ghost" href="${escapeHtml(meeting.onlineMeetingUrl)}" target="_blank" rel="noreferrer">Chat</a>` : ""}
@@ -620,6 +623,7 @@ function renderToday() {
       </div>
     </article>
   `;
+  };
   $("#today-meetings").innerHTML = state.today.meetingsToday?.length
     ? state.today.meetingsToday.map(meetingItem).join("")
     : `<p class="empty">${escapeHtml(state.today.meetingsTodayError || "No meetings today.")}</p>`;
@@ -644,6 +648,13 @@ function renderToday() {
       </div>
     </article>
   `).join("") : `<p class="empty">No tasks yet.</p>`;
+}
+
+function focusRecommendationFor(meeting) {
+  if (!/\bfocus\s*time\b/i.test(meeting.subject || "")) return null;
+  return (state.today.focusRecommendations || []).find(item =>
+    item.meetingId === meeting.id || /focus\s*time/i.test(item.subject || "")
+  );
 }
 
 function meetingHoverText(meeting) {

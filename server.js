@@ -1862,24 +1862,124 @@ async function fetchTodaySummary() {
     fetchCalendarDay(1).catch(error => ({ error: error.message, items: [] })),
     getTasks()
   ]);
+  const todayItems = Array.isArray(meetingsToday) ? meetingsToday : [];
   const tomorrowItems = Array.isArray(meetingsTomorrow) ? meetingsTomorrow : [];
-  const prep = await generateTomorrowPrep(tomorrowItems).catch(() => []);
+  const focusRecommendations = await generateFocusRecommendations(todayItems, tomorrowItems, tasks).catch(() => []);
+  const prep = await generateTomorrowPrep(tomorrowItems, focusRecommendations).catch(() => []);
   return {
-    meetingsToday: Array.isArray(meetingsToday) ? meetingsToday : [],
+    meetingsToday: todayItems,
     meetingsTodayError: meetingsToday.error || null,
     meetingsTomorrow: Array.isArray(meetingsTomorrow) ? meetingsTomorrow : [],
     meetingsTomorrowError: meetingsTomorrow.error || null,
+    focusRecommendations,
     tomorrowPrep: prep,
     tasks
   };
 }
 
-async function generateTomorrowPrep(meetings) {
+async function generateFocusRecommendations(meetingsToday, meetingsTomorrow, tasks = []) {
+  const focusBlocks = [...meetingsToday, ...meetingsTomorrow].filter(isFocusTime);
+  if (!focusBlocks.length) return [];
+  const [outlook, sharedLinks, recentFiles] = await Promise.all([
+    getFocusOutlookSignals().catch(() => []),
+    fetchSharedFileLinks().catch(() => []),
+    fetchRecentFiles().catch(() => [])
+  ]);
+  const prompt = [
+    "You are helping Joe choose how to use calendar Focus time.",
+    "Recommend concrete high-impact focus work. Prioritize customer asks, @mentions, upcoming meetings, shared decks/videos/blogs/docs, unread action mail, and due tasks.",
+    "Return strict JSON only: {\"recommendations\":[{\"subject\":\"Focus time\",\"bullets\":[\"specific action\", \"specific action\", \"specific action\"]}]}",
+    "Use 2-3 concise bullets per focus block. Do not say Joe must decide priorities; recommend them.",
+    JSON.stringify({
+      focusBlocks: focusBlocks.map(event => ({
+        subject: event.subject,
+        start: event.start,
+        end: event.end,
+        date: localDateFromEvent(event.start)
+      })),
+      meetingsToday: summarizeMeetingsForFocus(meetingsToday),
+      meetingsTomorrow: summarizeMeetingsForFocus(meetingsTomorrow),
+      outlook,
+      tasks: (tasks || []).filter(task => !task.completed).slice(0, 10),
+      sharedLinks: sharedLinks.slice(0, 12).map(link => ({
+        name: link.name,
+        source: link.source,
+        context: link.context,
+        type: link.type,
+        when: link.lastModifiedDateTime
+      })),
+      recentFiles: recentFiles.slice(0, 12).map(file => ({
+        name: file.name,
+        source: file.source,
+        type: file.type,
+        when: file.lastModifiedDateTime
+      }))
+    }, null, 2).slice(0, 18_000)
+  ].join("\n\n");
+  try {
+    const stdout = await workiqAsk(prompt, { timeout: 120_000, maxBuffer: 3 * 1024 * 1024 });
+    const parsed = extractJson(stdout);
+    return (parsed.recommendations || []).map((item, index) => ({
+      meetingId: focusBlocks[index]?.id || `focus-${index}`,
+      subject: item.subject || focusBlocks[index]?.subject || "Focus time",
+      bullets: (item.bullets || []).filter(Boolean).slice(0, 3)
+    })).filter(item => item.bullets.length);
+  } catch {
+    return focusBlocks.slice(0, 2).map((focus, index) => ({
+      meetingId: focus.id || `focus-${index}`,
+      subject: focus.subject || "Focus time",
+      bullets: fallbackFocusBullets(meetingsToday, meetingsTomorrow, tasks)
+    }));
+  }
+}
+
+function isFocusTime(meeting) {
+  return !meeting.isAllDay && /\bfocus\s*time\b/i.test(meeting.subject || "");
+}
+
+function summarizeMeetingsForFocus(meetings) {
+  return (meetings || [])
+    .filter(meeting => !meeting.isAllDay && !/\b(oof|out of office|pto|vacation|holiday)\b/i.test(meeting.subject || ""))
+    .slice(0, 10)
+    .map(meeting => ({
+      subject: meeting.subject,
+      organizer: meeting.organizer,
+      start: meeting.start,
+      location: meeting.location,
+      hasConflict: meeting.hasConflict
+    }));
+}
+
+async function getFocusOutlookSignals() {
+  const cache = state.cache.outlook.data?.length ? state.cache.outlook.data : await fetchOutlook();
+  return cache.slice(0, 10).map(message => ({
+    from: message.from?.name || message.from?.address,
+    subject: message.subject,
+    preview: message.preview,
+    isMentioned: message.isMentioned,
+    isExternal: message.isExternal,
+    isCustomer: message.isCustomer,
+    receivedDateTime: message.receivedDateTime
+  }));
+}
+
+function fallbackFocusBullets(meetingsToday, meetingsTomorrow, tasks = []) {
+  const customer = [...(meetingsToday || []), ...(meetingsTomorrow || [])].find(meeting => /customer|brief|sync|roadmap|review|ama|planning/i.test(meeting.subject || ""));
+  const task = (tasks || []).find(item => !item.completed);
+  return [
+    customer ? `Prepare the next action or decision for "${customer.subject}".` : "Clear customer or @mention follow-ups before starting new work.",
+    task ? `Make progress on task: ${task.title}.` : "Review recent shared files and links for anything requiring a response.",
+    "Reserve the final few minutes to write down follow-ups and move completed emails to the right customer folders."
+  ].slice(0, 3);
+}
+
+async function generateTomorrowPrep(meetings, focusRecommendations = []) {
   const candidates = meetings.filter(meeting =>
     !meeting.isAllDay &&
+    !isFocusTime(meeting) &&
     !/\b(oof|out of office|pto|vacation|holiday)\b/i.test(meeting.subject || "")
   ).slice(0, 6);
-  return Promise.all(candidates.map(async meeting => {
+  const prep = await Promise.all(candidates.map(async meeting => {
     const prompt = [
       "Create 2-3 concise prep bullets for this meeting.",
       "Focus on what Joe should review, decide, ask, or be ready to discuss.",
@@ -1911,6 +2011,14 @@ async function generateTomorrowPrep(meetings) {
       };
     }
   }));
+  if (focusRecommendations.length) {
+    prep.unshift({
+      meetingId: "tomorrow-focus-recommendations",
+      subject: "Recommended focus priorities",
+      bullets: [...new Set(focusRecommendations.flatMap(item => item.bullets))].slice(0, 4)
+    });
+  }
+  return prep;
 }
 
 async function saveShortcuts(rows) {

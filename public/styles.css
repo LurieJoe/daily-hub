@@ -1132,6 +1132,13 @@ a.small {
   padding-left: 18px;
   color: var(--cp-text-muted);
   font-size: 0.82rem;
+}
+
+.focus-recommendations {
+  margin-top: 8px;
+  padding: 8px 8px 8px 24px;
+  border-radius: 10px;
+  background: var(--cp-accent-soft);
   line-height: 1.45;
 }
 
