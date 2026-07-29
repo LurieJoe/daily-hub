@@ -2137,6 +2137,8 @@ function initTileLayout() {
   const grid = 20;
   const tiles = [...dashboard.querySelectorAll(".tile[data-tile]")];
   let isCompacting = false;
+  let layoutInitialized = false;
+  let resizeSaveTimer = null;
   const current = activeLayout();
   const savedLayout = current.layout || {};
   const collapsed = new Set(current.collapsed || []);
@@ -2149,7 +2151,9 @@ function initTileLayout() {
     tile.querySelector(".tile-header")?.classList.add("drag-handle");
   });
   const resizeObserver = new ResizeObserver(entries => {
-    if (isCompacting || tiles.some(tile => tile.classList.contains("dragging"))) return;
+    if (!layoutInitialized || isCompacting || tiles.some(tile => tile.classList.contains("dragging"))) return;
+    clearTimeout(resizeSaveTimer);
+    resizeSaveTimer = setTimeout(() => saveCurrentDashboardLayout(false), 300);
     for (const entry of entries) {
       const tile = entry.target;
       if (!tile.dataset.tile || tile.classList.contains("dragging")) continue;
@@ -2162,6 +2166,8 @@ function initTileLayout() {
   });
   tiles.forEach(tile => resizeObserver.observe(tile));
   updateDashboardHeight();
+  requestAnimationFrame(() => requestAnimationFrame(() => { layoutInitialized = true; }));
+  window.addEventListener("beforeunload", () => saveCurrentDashboardLayout(false));
 
   function defaultTileLayout(tile, index) {
     const gap = grid;
@@ -2204,18 +2210,24 @@ function initTileLayout() {
   }
 
   function saveTileLayout(tile) {
-    const layout = readLayout();
-    const current = currentTileLayout(tile);
-    const snapped = {
-      x: snap(Math.max(0, current.x)),
-      y: snap(Math.max(0, current.y)),
-      width: snap(Math.max(280, current.width)),
-      height: snap(Math.max(120, current.height))
-    };
-    applyTileLayout(tile, snapped);
-    layout[tile.dataset.tile] = snapped;
-    writeLayout(layout);
+    saveCurrentDashboardLayout(false);
     updateDashboardHeight();
+  }
+
+  function saveCurrentDashboardLayout(apply) {
+    const layout = readLayout();
+    for (const tile of tiles) {
+      const current = currentTileLayout(tile);
+      const snapped = {
+        x: snap(Math.max(0, current.x)),
+        y: snap(Math.max(0, current.y)),
+        width: snap(Math.max(280, current.width)),
+        height: snap(Math.max(120, current.height))
+      };
+      if (apply) applyTileLayout(tile, snapped);
+      layout[tile.dataset.tile] = snapped;
+    }
+    writeLayout(layout);
   }
 
   function updateDashboardHeight() {
