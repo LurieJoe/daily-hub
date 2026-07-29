@@ -1563,7 +1563,10 @@ async function fetchSharedFileLinks() {
     fetchOutlookSharedLinks().catch(() => []),
     fetchTeamsSharedLinks().catch(() => [])
   ]);
-  return [...mailLinks, ...teamsLinks];
+  return [...mailLinks, ...teamsLinks].sort((a, b) => {
+    if (a.source !== b.source) return a.source === "teams" ? -1 : 1;
+    return new Date(b.lastModifiedDateTime || 0) - new Date(a.lastModifiedDateTime || 0);
+  });
 }
 
 async function fetchOutlookSharedLinks() {
@@ -1586,15 +1589,15 @@ async function fetchOutlookSharedLinks() {
 
 async function fetchTeamsSharedLinks() {
   const teamsData = state.cache.teams.data?.chats ? state.cache.teams.data : await fetchTeams();
-  const chats = (teamsData.chats || []).slice(0, 8);
+  const chats = (teamsData.chats || []).slice(0, 20);
   const batches = await Promise.all(chats.map(async chat => {
     try {
       const messages = await fetchTeamsMessages(chat.id);
-      return messages.slice(-8).flatMap(message => extractFileLinks(
+      return messages.slice(-15).flatMap(message => extractFileLinks(
         message.content || "",
         "teams",
         message.createdDateTime,
-        chat.topic || chat.members?.join(", ") || "Teams chat"
+        `${chat.topic || chat.members?.join(", ") || "Teams chat"}${message.from ? ` · ${message.from}` : ""}`
       ));
     } catch {
       return [];
@@ -1608,8 +1611,10 @@ function extractFileLinks(content, source, when, context) {
   const text = String(content || "")
     .replaceAll("&amp;", "&")
     .replaceAll("&quot;", '"');
+  links.push(...extractAnchorLinks(text, source, when, context));
   const re = /https:\/\/[^\s"'<>]+/gi;
   const wantedExt = /\.(docx?|xlsx?|xlsm|pptx?)(\?|#|$)/i;
+  const usefulDomains = /(?:sharepoint\.com|microsoft-my\.sharepoint|teams\.microsoft\.com|stream\.microsoft\.com|learn\.microsoft\.com|techcommunity\.microsoft\.com|blogs\.windows\.com|youtube\.com|youtu\.be|aka\.ms|forms\.office\.com|microsoft\.com|seismic\.com)/i;
   for (const match of text.matchAll(re)) {
     const raw = match[0].replace(/[),.;]+$/, "");
     let url;
@@ -1618,9 +1623,13 @@ function extractFileLinks(content, source, when, context) {
     } catch {
       continue;
     }
-    if (/\.aspx$/i.test(url.pathname)) continue;
-    if (!wantedExt.test(raw)) continue;
-    const name = decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() || context || "Shared file");
+    if (/graph\.microsoft\.com/i.test(url.hostname)) continue;
+    const isOfficeFile = wantedExt.test(raw);
+    const isUsefulWebLink = usefulDomains.test(url.hostname) || usefulDomains.test(raw);
+    if (/\.aspx$/i.test(url.pathname) && !/sharepoint\.com|microsoft-my\.sharepoint/i.test(url.hostname)) continue;
+    if (!isOfficeFile && !isUsefulWebLink) continue;
+    const name = linkDisplayName(url, context, isOfficeFile);
+    if (links.some(link => link.webUrl === raw)) continue;
     links.push({
       id: raw,
       name,
@@ -1628,11 +1637,64 @@ function extractFileLinks(content, source, when, context) {
       path: "",
       source,
       lastModifiedDateTime: when,
-      type: path.extname(name).slice(1) || "link",
+      type: isOfficeFile ? path.extname(name).slice(1) || "link" : linkType(url),
       context
     });
   }
   return links;
+}
+
+function extractAnchorLinks(html, source, when, context) {
+  const links = [];
+  const anchorRe = /<a\b([^>]*?)>([\s\S]*?)<\/a>/gi;
+  for (const match of html.matchAll(anchorRe)) {
+    const attrs = match[1] || "";
+    const href = attrValue(attrs, "originalsrc") || attrValue(attrs, "title") || attrValue(attrs, "href");
+    if (!href || !/^https:\/\//i.test(href)) continue;
+    let url;
+    try {
+      url = new URL(href);
+    } catch {
+      continue;
+    }
+    if (/graph\.microsoft\.com/i.test(url.hostname)) continue;
+    const text = stripHtmlServer(match[2] || "").replace(/\s+/g, " ").trim();
+    const isOfficeFile = /\.(docx?|xlsx?|xlsm|pptx?)(\?|#|$)/i.test(href) || /Files/i.test(attrs);
+    const usefulDomains = /(?:sharepoint\.com|microsoft-my\.sharepoint|teams\.microsoft\.com|stream\.microsoft\.com|learn\.microsoft\.com|techcommunity\.microsoft\.com|blogs\.windows\.com|youtube\.com|youtu\.be|aka\.ms|forms\.office\.com|microsoft\.com|seismic\.com)/i;
+    if (!isOfficeFile && !usefulDomains.test(url.hostname) && !usefulDomains.test(href) && !/aka\.ms/i.test(text)) continue;
+    links.push({
+      id: href,
+      name: text || linkDisplayName(url, context, isOfficeFile),
+      webUrl: href,
+      path: "",
+      source,
+      lastModifiedDateTime: when,
+      type: isOfficeFile ? path.extname(text || url.pathname).slice(1) || "deck" : linkType(url),
+      context
+    });
+  }
+  return links;
+}
+
+function attrValue(attrs, name) {
+  const match = String(attrs || "").match(new RegExp(`${name}=["']([^"']+)["']`, "i"));
+  return match ? match[1].replaceAll("&amp;", "&") : "";
+}
+
+function linkDisplayName(url, context, isOfficeFile) {
+  if (isOfficeFile) return decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() || context || "Shared file");
+  const host = url.hostname.replace(/^www\./, "");
+  const pathName = decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() || "").replace(/[-_]/g, " ");
+  return pathName ? `${pathName} (${host})` : `${context || "Shared link"} (${host})`;
+}
+
+function linkType(url) {
+  const value = `${url.hostname}${url.pathname}`.toLowerCase();
+  if (/stream|video|youtube|youtu\.be/.test(value)) return "video";
+  if (/techcommunity|blogs|blog/.test(value)) return "blog";
+  if (/learn\.microsoft/.test(value)) return "learn";
+  if (/sharepoint|powerpoint|ppt/.test(value)) return "deck";
+  return "link";
 }
 
 async function fetchSkills() {
@@ -1864,31 +1926,38 @@ async function fetchTodaySummary() {
   ]);
   const todayItems = Array.isArray(meetingsToday) ? meetingsToday : [];
   const tomorrowItems = Array.isArray(meetingsTomorrow) ? meetingsTomorrow : [];
-  const focusRecommendations = await generateFocusRecommendations(todayItems, tomorrowItems, tasks).catch(() => []);
-  const prep = await generateTomorrowPrep(tomorrowItems, focusRecommendations).catch(() => []);
+  const todayFocusRecommendations = await generateFocusRecommendations(todayItems, todayItems, tomorrowItems, tasks, "today").catch(() => []);
+  const tomorrowFocusRecommendations = await generateFocusRecommendations(tomorrowItems, todayItems, tomorrowItems, tasks, "tomorrow").catch(() => []);
+  const prep = await generateTomorrowPrep(tomorrowItems, tomorrowFocusRecommendations).catch(() => []);
   return {
     meetingsToday: todayItems,
     meetingsTodayError: meetingsToday.error || null,
     meetingsTomorrow: Array.isArray(meetingsTomorrow) ? meetingsTomorrow : [],
     meetingsTomorrowError: meetingsTomorrow.error || null,
-    focusRecommendations,
+    focusRecommendations: todayFocusRecommendations,
+    tomorrowFocusRecommendations,
     tomorrowPrep: prep,
     tasks
   };
 }
 
-async function generateFocusRecommendations(meetingsToday, meetingsTomorrow, tasks = []) {
-  const focusBlocks = [...meetingsToday, ...meetingsTomorrow].filter(isFocusTime);
+async function generateFocusRecommendations(focusSourceMeetings, meetingsToday, meetingsTomorrow, tasks = [], horizon = "today") {
+  const focusBlocks = (focusSourceMeetings || []).filter(isFocusTime);
   if (!focusBlocks.length) return [];
-  const [outlook, sharedLinks, recentFiles] = await Promise.all([
+  const [outlook, teamsSignals, sharedLinks, recentFiles] = await Promise.all([
     getFocusOutlookSignals().catch(() => []),
+    getFocusTeamsSignals().catch(() => []),
     fetchSharedFileLinks().catch(() => []),
     fetchRecentFiles().catch(() => [])
   ]);
   const prompt = [
-    "You are helping Joe choose how to use calendar Focus time.",
+    `You are helping Joe choose how to use ${horizon === "tomorrow" ? "tomorrow's" : "today's"} calendar Focus time.`,
     "Recommend concrete high-impact focus work. Prioritize customer asks, @mentions, upcoming meetings, shared decks/videos/blogs/docs, unread action mail, and due tasks.",
+    "When recent Teams chats include shared links to videos, blogs, decks, docs, or Learn pages, recommend specific items worth watching or reading during focus time.",
     "Return strict JSON only: {\"recommendations\":[{\"subject\":\"Focus time\",\"bullets\":[\"specific action\", \"specific action\", \"specific action\"]}]}",
+    horizon === "tomorrow"
+      ? "For tomorrow focus time, prioritize preparation for tomorrow's meetings and work that should be ready before tomorrow starts. Do not repeat today's focus recommendations unless still explicitly relevant."
+      : "For today's focus time, prioritize work that can be completed or advanced today. Do not recommend tomorrow-only preparation unless it is urgent.",
     "Use 2-3 concise bullets per focus block. Do not say Joe must decide priorities; recommend them.",
     JSON.stringify({
       focusBlocks: focusBlocks.map(event => ({
@@ -1900,9 +1969,11 @@ async function generateFocusRecommendations(meetingsToday, meetingsTomorrow, tas
       meetingsToday: summarizeMeetingsForFocus(meetingsToday),
       meetingsTomorrow: summarizeMeetingsForFocus(meetingsTomorrow),
       outlook,
+      teamsSignals,
       tasks: (tasks || []).filter(task => !task.completed).slice(0, 10),
-      sharedLinks: sharedLinks.slice(0, 12).map(link => ({
+      sharedLinks: sharedLinks.slice(0, 25).map(link => ({
         name: link.name,
+        url: link.webUrl,
         source: link.source,
         context: link.context,
         type: link.type,
@@ -1928,7 +1999,7 @@ async function generateFocusRecommendations(meetingsToday, meetingsTomorrow, tas
     return focusBlocks.slice(0, 2).map((focus, index) => ({
       meetingId: focus.id || `focus-${index}`,
       subject: focus.subject || "Focus time",
-      bullets: fallbackFocusBullets(meetingsToday, meetingsTomorrow, tasks)
+      bullets: fallbackFocusBullets(horizon === "tomorrow" ? meetingsTomorrow : meetingsToday, tasks, horizon, teamsSignals, sharedLinks)
     }));
   }
 }
@@ -1963,14 +2034,85 @@ async function getFocusOutlookSignals() {
   }));
 }
 
-function fallbackFocusBullets(meetingsToday, meetingsTomorrow, tasks = []) {
-  const customer = [...(meetingsToday || []), ...(meetingsTomorrow || [])].find(meeting => /customer|brief|sync|roadmap|review|ama|planning/i.test(meeting.subject || ""));
+async function getFocusTeamsSignals() {
+  const teamsData = state.cache.teams.data?.chats ? state.cache.teams.data : await fetchTeams();
+  const chats = (teamsData.chats || []).slice(0, 12);
+  const signals = [];
+  for (const chat of chats) {
+    const preview = `${chat.topic || ""} ${chat.preview || ""}`;
+    if (/blog|video|deck|resource|link|shared|learn|read|watch|announcement|sizzle|deep dive|faq|customer story/i.test(preview)) {
+      signals.push({
+        chat: chat.topic || chat.members?.join(", ") || "Teams chat",
+        from: "",
+        text: cleanTeamsResourceText(chat.preview || "").slice(0, 500),
+        when: chat.lastUpdatedDateTime
+      });
+    }
+    try {
+      const messages = await fetchTeamsMessages(chat.id);
+      for (const message of messages.slice(-10)) {
+        const text = cleanTeamsResourceText(message.content || "");
+        if (/blog|video|deck|resource|link|shared|learn|read|watch|announcement|sizzle|deep dive|faq|customer story|aka\.ms|youtube|seismic|sharepoint/i.test(text)) {
+          signals.push({
+            chat: chat.topic || chat.members?.join(", ") || "Teams chat",
+            from: message.from || "",
+            text: text.slice(0, 800),
+            when: message.createdDateTime
+          });
+        }
+
+        function cleanTeamsResourceText(value = "") {
+          return cleanHtml(String(value || "")
+            .replace(/<\/li>\s*<li/gi, "; <li")
+            .replace(/<br\s*\/?>/gi, "; ")
+            .replace(/<\/p>\s*<p/gi, "; <p"))
+            .replace(/\s+/g, " ")
+            .trim();
+        }
+      }
+    } catch {
+      // keep preview signals
+    }
+    if (signals.length >= 12) break;
+  }
+  return signals.slice(0, 12);
+}
+
+function fallbackFocusBullets(priorityMeetings, tasks = [], horizon = "today", teamsSignals = [], sharedLinks = []) {
+  const customer = (priorityMeetings || []).find(meeting => /customer|brief|sync|roadmap|review|ama|planning|hackathon|simulation/i.test(meeting.subject || ""));
   const task = (tasks || []).find(item => !item.completed);
+  const teamsResource = [...(teamsSignals || [])]
+    .filter(signal => /blog|video|deck|resource|announcement|sizzle|deep dive|faq|customer story|aka\.ms|seismic|sharepoint/i.test(`${signal.chat || ""} ${signal.text || ""}`))
+    .sort((a, b) => teamResourceScore(b) - teamResourceScore(a))[0];
+  const sharedResource = (sharedLinks || []).find(link => link.source === "teams") || (sharedLinks || [])[0];
   return [
-    customer ? `Prepare the next action or decision for "${customer.subject}".` : "Clear customer or @mention follow-ups before starting new work.",
-    task ? `Make progress on task: ${task.title}.` : "Review recent shared files and links for anything requiring a response.",
+    customer ? `${horizon === "tomorrow" ? "Prepare tomorrow's ask, decision, or follow-up for" : "Advance the next action or decision for"} "${customer.subject}".` : "Clear customer or @mention follow-ups before starting new work.",
+    teamsResource
+      ? `Review the resources shared in ${teamsResource.chat}${teamsResource.from ? ` by ${teamsResource.from}` : ""}: ${summarizeSignalText(teamsResource.text)}.`
+      : sharedResource
+        ? `Review shared ${sharedResource.type || "resource"} "${sharedResource.name}" from ${sharedResource.context || sharedResource.source}.`
+        : task ? `Make progress on task: ${task.title}.` : "Review recent shared files and links for anything requiring a response.",
     "Reserve the final few minutes to write down follow-ups and move completed emails to the right customer folders."
   ].slice(0, 3);
+}
+
+function summarizeSignalText(text = "") {
+  return String(text)
+    .replace(/\s+/g, " ")
+    .replace(/^Yesterday's launch resources provide a ton more information if you need it:\s*/i, "")
+    .slice(0, 180)
+    .trim();
+}
+
+function teamResourceScore(signal = {}) {
+  const value = `${signal.chat || ""} ${signal.text || ""}`.toLowerCase();
+  let score = 0;
+  if (!/^chat$/i.test(signal.chat || "")) score += 5;
+  if (/sdeat|aaron/.test(value)) score += 8;
+  if (/aka\.ms|https?:\/\//.test(value)) score += 10;
+  if (/blog|video|sizzle|deep dive|faq|customer story|announcement/.test(value)) score += 10;
+  if (/deck|pptx|sharepoint|seismic/.test(value)) score += 6;
+  return score;
 }
 
 async function generateTomorrowPrep(meetings, focusRecommendations = []) {
@@ -2014,7 +2156,7 @@ async function generateTomorrowPrep(meetings, focusRecommendations = []) {
   if (focusRecommendations.length) {
     prep.unshift({
       meetingId: "tomorrow-focus-recommendations",
-      subject: "Recommended focus priorities",
+      subject: "Recommended focus priorities for tomorrow",
       bullets: [...new Set(focusRecommendations.flatMap(item => item.bullets))].slice(0, 4)
     });
   }
