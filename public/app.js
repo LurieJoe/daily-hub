@@ -868,7 +868,12 @@ function renderSkills() {
     !added.has(skill.name) &&
     (!q || skill.name.toLowerCase().includes(q) || skill.description.toLowerCase().includes(q))
   );
-  $("#skill-picker").innerHTML = available.map(skill => `<option value="${escapeHtml(skill.name)}">/${escapeHtml(skill.name)} (${escapeHtml(skill.source)})</option>`).join("");
+  const selected = $("#skill-picker").value;
+  $("#skill-picker").innerHTML = [
+    `<option value="">Select a skill...</option>`,
+    ...available.map(skill => `<option value="${escapeHtml(skill.name)}">/${escapeHtml(skill.name)} (${escapeHtml(skill.source)})</option>`)
+  ].join("");
+  if (selected && available.some(skill => skill.name === selected)) $("#skill-picker").value = selected;
   renderSkillPreviewEditor();
   const tiles = state.addedSkills
     .map(name => state.skills.find(skill => skill.name === name))
@@ -960,6 +965,8 @@ function addSkillTile() {
   };
   state.addedSkills.push(name);
   saveAddedSkills();
+  $("#skill-picker").value = "";
+  $("#skill-filter").value = "";
   renderSkills();
 }
 
