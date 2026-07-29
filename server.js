@@ -1432,9 +1432,16 @@ async function fetchRecentFiles() {
     fetchSharedFileLinks()
   ]);
   const byKey = new Map();
-  for (const item of [...shared, ...local]) {
+  for (const item of [...shared.filter(isRecentFileCandidate), ...local]) {
     const key = (item.webUrl || item.path || item.name).toLowerCase();
     if (!byKey.has(key)) byKey.set(key, item);
+  }
+
+  function isRecentFileCandidate(item) {
+    const type = String(item.type || "").toLowerCase();
+    if (["doc", "docx", "xls", "xlsx", "xlsm", "ppt", "pptx"].includes(type)) return true;
+    const value = `${item.name || ""} ${item.webUrl || ""}`.toLowerCase();
+    return /\.(docx?|xlsx?|xlsm|pptx?)(\?|#|$)/i.test(value);
   }
   const prefs = await getFilePrefs();
   const hidden = new Set(prefs.hidden);
