@@ -2136,6 +2136,8 @@ function initTileLayout() {
   const grid = 20;
   const tiles = [...dashboard.querySelectorAll(".tile[data-tile]")];
   let isCompacting = false;
+  let layoutInitialized = false;
+  let resizeTimer = null;
   const current = activeLayout();
   const savedLayout = current.layout || {};
   const collapsed = new Set(current.collapsed || []);
@@ -2148,7 +2150,15 @@ function initTileLayout() {
     tile.querySelector(".tile-header")?.classList.add("drag-handle");
   });
   const resizeObserver = new ResizeObserver(entries => {
-    if (isCompacting || tiles.some(tile => tile.classList.contains("dragging"))) return;
+    if (!layoutInitialized || isCompacting || tiles.some(tile => tile.classList.contains("dragging"))) return;
+    const resizedTiles = entries
+      .map(entry => entry.target)
+      .filter(tile => tile.dataset.tile && !tile.classList.contains("dragging"));
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (!resizedTiles.length) return;
+      snapDashboardTiles(true);
+    }, 250);
     for (const entry of entries) {
       const tile = entry.target;
       if (!tile.dataset.tile || tile.classList.contains("dragging")) continue;
@@ -2161,6 +2171,7 @@ function initTileLayout() {
   });
   tiles.forEach(tile => resizeObserver.observe(tile));
   updateDashboardHeight();
+  requestAnimationFrame(() => requestAnimationFrame(() => { layoutInitialized = true; }));
 
   function defaultTileLayout(tile, index) {
     const gap = grid;
@@ -2203,11 +2214,21 @@ function initTileLayout() {
   }
 
   function saveTileLayout(tile) {
-    const layout = readLayout();
-    layout[tile.dataset.tile] = currentTileLayout(tile);
-    writeLayout(layout);
-    compactDashboardLayout(true);
+    snapDashboardTiles(true);
     updateDashboardHeight();
+  }
+
+  function snapDashboardTiles(save) {
+    for (const tile of tiles) {
+      const layout = currentTileLayout(tile);
+      applyTileLayout(tile, {
+        x: layout.x,
+        y: layout.y,
+        width: layout.width,
+        height: layout.height
+      });
+    }
+    compactDashboardLayout(save);
   }
 
   function updateDashboardHeight() {
