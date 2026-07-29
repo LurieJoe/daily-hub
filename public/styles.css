@@ -804,6 +804,22 @@ button:disabled {
   margin-bottom: 12px;
 }
 
+.skill-preview-editor {
+  display: grid;
+  grid-template-columns: minmax(180px, 260px) minmax(280px, 1fr);
+  gap: 8px 12px;
+  align-items: start;
+  margin: 0 0 16px;
+}
+
+.skill-preview-editor .label {
+  margin: 8px 0 0;
+}
+
+.skill-preview-editor .textarea {
+  min-height: 72px;
+}
+
 .stack {
   display: grid;
   gap: 8px;

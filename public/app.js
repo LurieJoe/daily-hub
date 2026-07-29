@@ -10,6 +10,7 @@ const state = {
   files: [],
   skills: [],
   addedSkills: [],
+  skillTileMeta: {},
   shortcuts: [],
   notes: [],
   activeChatId: null,
@@ -52,6 +53,7 @@ const ACTIVE_DASHBOARD_LAYOUT_KEY = "daily-hub-active-dashboard-layout";
 const LEGACY_DASHBOARD_LAYOUT_KEY = "daily-hub-dashboard-freeform-layout";
 const LEGACY_DASHBOARD_COLLAPSED_KEY = "daily-hub-dashboard-collapsed-tiles";
 const RECENT_MOVE_FOLDERS_KEY = "daily-hub-recent-move-folders";
+const SKILL_TILE_META_KEY = "daily-hub-skill-tile-meta";
 
 function escapeHtml(value = "") {
   return String(value)
@@ -867,6 +869,7 @@ function renderSkills() {
     (!q || skill.name.toLowerCase().includes(q) || skill.description.toLowerCase().includes(q))
   );
   $("#skill-picker").innerHTML = available.map(skill => `<option value="${escapeHtml(skill.name)}">/${escapeHtml(skill.name)} (${escapeHtml(skill.source)})</option>`).join("");
+  renderSkillPreviewEditor();
   const tiles = state.addedSkills
     .map(name => state.skills.find(skill => skill.name === name))
     .filter(Boolean);
@@ -874,13 +877,13 @@ function renderSkills() {
     <article class="tile skill-tile skill-card" data-skill="${escapeHtml(skill.name)}" draggable="true" data-reorder-kind="skills" data-reorder-id="${escapeHtml(skill.name)}">
       <div class="tile-header">
         <div>
-          <h2><span class="item-drag">☰</span>${escapeHtml(skillDisplayName(skill.name))}</h2>
+          <h2><span class="item-drag">☰</span>${escapeHtml(skillTileDisplayName(skill))}</h2>
           <p>${escapeHtml(skill.source)}</p>
         </div>
         <button class="ghost small icon-action" data-skill-remove="${escapeHtml(skill.name)}" title="Remove">×</button>
       </div>
       <div class="tile-body">
-        <div class="item-preview">${escapeHtml(skill.description)}</div>
+        <div class="item-preview">${escapeHtml(skillTileDescription(skill))}</div>
         <label class="label">Runtime</label>
         <select class="input skill-runtime">
           <option value="copilot">Launch in Copilot CLI</option>
@@ -899,6 +902,27 @@ function renderSkills() {
   `).join("") : `<p class="empty">No skill tiles yet. Choose a skill above and click Add skill tile.</p>`;
 }
 
+function renderSkillPreviewEditor() {
+  const skill = state.skills.find(item => item.name === $("#skill-picker").value);
+  if (!skill) {
+    $("#skill-tile-name").value = "";
+    $("#skill-tile-description").value = "";
+    return;
+  }
+  $("#skill-tile-name").value = skillTileDisplayName(skill);
+  $("#skill-tile-description").value = skillTileDescription(skill);
+}
+
+function skillTileDisplayName(skill) {
+  return state.skillTileMeta[skill.name]?.displayName || skillDisplayName(skill.name);
+}
+
+function skillTileDescription(skill) {
+  return state.skillTileMeta[skill.name]?.description ||
+    skill.description ||
+    `Runs the /${skill.name} skill. Add optional file path or context before launching.`;
+}
+
 function skillDisplayName(name = "") {
   return String(name)
     .replace(/^\/+/, "")
@@ -914,15 +938,26 @@ function skillDisplayName(name = "") {
 
 function loadAddedSkills() {
   state.addedSkills = JSON.parse(localStorage.getItem("daily-hub-added-skill-tiles") || "[]");
+  try {
+    state.skillTileMeta = JSON.parse(localStorage.getItem(SKILL_TILE_META_KEY) || "{}");
+  } catch {
+    state.skillTileMeta = {};
+  }
 }
 
 function saveAddedSkills() {
   localStorage.setItem("daily-hub-added-skill-tiles", JSON.stringify(state.addedSkills));
+  localStorage.setItem(SKILL_TILE_META_KEY, JSON.stringify(state.skillTileMeta));
 }
 
 function addSkillTile() {
   const name = $("#skill-picker").value;
   if (!name || state.addedSkills.includes(name)) return;
+  const skill = state.skills.find(item => item.name === name);
+  state.skillTileMeta[name] = {
+    displayName: $("#skill-tile-name").value.trim() || skillDisplayName(name),
+    description: $("#skill-tile-description").value.trim() || skill?.description || `Runs the /${name} skill.`
+  };
   state.addedSkills.push(name);
   saveAddedSkills();
   renderSkills();
@@ -930,6 +965,7 @@ function addSkillTile() {
 
 function removeSkillTile(name) {
   state.addedSkills = state.addedSkills.filter(item => item !== name);
+  delete state.skillTileMeta[name];
   saveAddedSkills();
   renderSkills();
 }
@@ -1805,6 +1841,7 @@ function bindEvents() {
   $("#reply-send").addEventListener("click", sendReply);
   $("#reply-cancel").addEventListener("click", () => $("#reply-dialog").close());
   $("#skill-filter").addEventListener("input", renderSkills);
+  $("#skill-picker").addEventListener("change", renderSkillPreviewEditor);
   $("#skill-add").addEventListener("click", addSkillTile);
   $("#people-filter").addEventListener("input", renderPeople);
   document.querySelectorAll("[data-view-button]").forEach(button => {

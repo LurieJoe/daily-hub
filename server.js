@@ -1718,9 +1718,9 @@ async function fetchSkills() {
       try {
         const text = await fsp.readFile(skillPath, "utf8");
         const frontmatter = text.match(/^---\s*([\s\S]*?)\s*---/);
-        const descMatch = frontmatter?.[1].match(/^description:\s*["']?(.*?)["']?\s*$/m);
-        description = descMatch
-          ? descMatch[1].replace(/\s+/g, " ").replace(/^"|"$/g, "").slice(0, 220)
+        const frontmatterDescription = parseSkillFrontmatterDescription(frontmatter?.[1] || "");
+        description = frontmatterDescription
+          ? frontmatterDescription.slice(0, 320)
           : text.split(/\r?\n/).find(line => line.trim() && !line.startsWith("#") && !line.startsWith("---")) || "";
       } catch {
         continue;
@@ -1734,6 +1734,24 @@ async function fetchSkills() {
     }
   }
   return skills.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function parseSkillFrontmatterDescription(frontmatter = "") {
+  const lines = String(frontmatter || "").split(/\r?\n/);
+  const descriptionLineIndex = lines.findIndex(line => /^description\s*:/i.test(line));
+  if (descriptionLineIndex < 0) return "";
+  const first = lines[descriptionLineIndex].replace(/^description\s*:\s*/i, "").trim();
+  if (first && !["|", ">", "|-", ">-", "|+", ">+"].includes(first)) {
+    return first.replace(/^["']|["']$/g, "").replace(/\s+/g, " ").trim();
+  }
+  const parts = [];
+  for (let index = descriptionLineIndex + 1; index < lines.length; index++) {
+    const line = lines[index];
+    if (/^\S[^:]*\s*:/.test(line)) break;
+    if (!line.trim()) continue;
+    parts.push(line.trim());
+  }
+  return parts.join(" ").replace(/\s+/g, " ").trim();
 }
 
 function launchCopilotSkill({ skill, filePath = "", context = "" }) {

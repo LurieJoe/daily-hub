@@ -14,7 +14,7 @@
   <title>Daily Hub</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <script>
-    window.DAILY_HUB_VERSION = "20260729-0810";
+    window.DAILY_HUB_VERSION = "20260729-0825";
     try {
       const key = "daily-hub-loaded-version";
       const current = localStorage.getItem(key);
@@ -26,7 +26,7 @@
       }
     } catch {}
   </script>
-  <link rel="stylesheet" href="/styles.css?v=20260729-0810">
+  <link rel="stylesheet" href="/styles.css?v=20260729-0825">
 </head>
 <body>
   <header class="app-header">
@@ -205,6 +205,12 @@
         <input id="skill-filter" class="input" placeholder="Filter skills to add">
         <select id="skill-picker" class="input"></select>
         <button class="primary" id="skill-add">Add skill tile</button>
+      </div>
+      <div class="skill-preview-editor">
+        <label class="label" for="skill-tile-name">Tile name</label>
+        <input id="skill-tile-name" class="input" placeholder="Skill display name">
+        <label class="label" for="skill-tile-description">Tile description</label>
+        <textarea id="skill-tile-description" class="textarea" rows="3" placeholder="What this skill does"></textarea>
       </div>
       <div class="skill-tile-canvas" id="skills-list"></div>
     </section>
@@ -467,6 +473,6 @@
   </dialog>
 
   <div id="toast" class="toast"></div>
-  <script src="/app.js?v=20260729-0810"></script>
+  <script src="/app.js?v=20260729-0825"></script>
 </body>
 </html>
