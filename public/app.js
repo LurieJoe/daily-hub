@@ -2147,21 +2147,16 @@ function initTileLayout() {
     setTileCollapsed(tile, collapsed.has(tile.dataset.tile), false);
     tile.querySelector(".tile-header")?.classList.add("drag-handle");
   });
-  compactDashboardLayout(false);
   const resizeObserver = new ResizeObserver(entries => {
     if (isCompacting || tiles.some(tile => tile.classList.contains("dragging"))) return;
-    const layout = readLayout();
     for (const entry of entries) {
       const tile = entry.target;
       if (!tile.dataset.tile || tile.classList.contains("dragging")) continue;
-      layout[tile.dataset.tile] = {
-        ...(layout[tile.dataset.tile] || currentTileLayout(tile)),
-        width: snap(Math.round(entry.contentRect.width)),
-        height: snap(Math.round(entry.contentRect.height))
-      };
+      const current = currentTileLayout(tile);
+      if (Math.abs(current.width - Math.round(entry.contentRect.width)) > grid || Math.abs(current.height - Math.round(entry.contentRect.height)) > grid) {
+        updateDashboardHeight();
+      }
     }
-    writeLayout(layout);
-    compactDashboardLayout(true);
     updateDashboardHeight();
   });
   tiles.forEach(tile => resizeObserver.observe(tile));
