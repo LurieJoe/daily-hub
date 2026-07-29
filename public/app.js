@@ -2204,21 +2204,18 @@ function initTileLayout() {
   }
 
   function saveTileLayout(tile) {
-    snapDashboardTiles(true);
+    const layout = readLayout();
+    const current = currentTileLayout(tile);
+    const snapped = {
+      x: snap(Math.max(0, current.x)),
+      y: snap(Math.max(0, current.y)),
+      width: snap(Math.max(280, current.width)),
+      height: snap(Math.max(120, current.height))
+    };
+    applyTileLayout(tile, snapped);
+    layout[tile.dataset.tile] = snapped;
+    writeLayout(layout);
     updateDashboardHeight();
-  }
-
-  function snapDashboardTiles(save) {
-    for (const tile of tiles) {
-      const layout = currentTileLayout(tile);
-      applyTileLayout(tile, {
-        x: layout.x,
-        y: layout.y,
-        width: layout.width,
-        height: layout.height
-      });
-    }
-    compactDashboardLayout(save);
   }
 
   function updateDashboardHeight() {
@@ -2263,9 +2260,8 @@ function initTileLayout() {
       const onMove = moveEvent => {
         const nextX = snap(Math.max(0, start.x + moveEvent.clientX - start.pointerX));
         const nextY = snap(Math.max(0, start.y + moveEvent.clientY - start.pointerY));
-        const placed = avoidOverlap(tile, nextX, nextY);
-        tile.style.left = `${placed.x}px`;
-        tile.style.top = `${placed.y}px`;
+        tile.style.left = `${nextX}px`;
+        tile.style.top = `${nextY}px`;
         updateDashboardHeight();
       };
       const onUp = () => {
@@ -2300,79 +2296,6 @@ function initTileLayout() {
     return Math.round(value / grid) * grid;
   }
 
-  function avoidOverlap(tile, x, y) {
-    const width = tile.getBoundingClientRect().width;
-    const height = tile.getBoundingClientRect().height;
-    let candidate = { x, y };
-    for (let attempt = 0; attempt < 80 && overlaps(tile, candidate.x, candidate.y, width, height); attempt++) {
-      candidate.x += grid;
-      if (candidate.x + width > dashboard.clientWidth) {
-        candidate.x = 0;
-        candidate.y += grid;
-      }
-    }
-    return candidate;
-  }
-
-  function compactDashboardLayout(save) {
-    isCompacting = true;
-    const gap = grid;
-    const maxWidth = Math.max(dashboard.clientWidth || window.innerWidth || 0, 320);
-    const placed = [];
-    const ordered = tiles
-      .map((tile, index) => ({
-        tile,
-        index,
-        layout: currentTileLayout(tile)
-      }))
-      .sort((a, b) => (a.layout.y - b.layout.y) || (a.layout.x - b.layout.x) || (a.index - b.index));
-    const nextLayout = {};
-    for (const item of ordered) {
-      const width = snap(Math.max(280, item.layout.width));
-      const height = snap(Math.max(120, item.layout.height));
-      const { x, y } = findPackedPosition(width, height, placed, maxWidth, gap);
-      applyTileLayout(item.tile, { x, y, width, height });
-      nextLayout[item.tile.dataset.tile] = { x, y, width, height };
-      placed.push({ x, y, width, height });
-    }
-    if (save) writeLayout(nextLayout);
-    updateDashboardHeight();
-    requestAnimationFrame(() => { isCompacting = false; });
-  }
-
-  function findPackedPosition(width, height, placed, maxWidth, gap) {
-    const maxX = Math.max(gap, snap(maxWidth - width - gap));
-    const bottoms = placed.map(item => item.y + item.height + gap);
-    const searchLimit = snap(Math.max(gap, ...bottoms, 4000));
-    for (let y = gap; y <= searchLimit; y += grid) {
-      for (let x = gap; x <= maxX; x += grid) {
-        const candidate = { x, y, width, height };
-        if (!placed.some(item => rectanglesOverlap(candidate, item, gap))) return { x, y };
-      }
-    }
-    return { x: gap, y: searchLimit + gap };
-  }
-
-  function rectanglesOverlap(a, b, gap) {
-    return a.x < b.x + b.width + gap &&
-      a.x + a.width + gap > b.x &&
-      a.y < b.y + b.height + gap &&
-      a.y + a.height + gap > b.y;
-  }
-
-  function overlaps(tile, x, y, width, height) {
-    const a = { left: x, top: y, right: x + width, bottom: y + height };
-    return tiles.some(other => {
-      if (other === tile) return false;
-      const b = {
-        left: parseInt(other.style.left, 10) || 0,
-        top: parseInt(other.style.top, 10) || 0,
-        right: (parseInt(other.style.left, 10) || 0) + other.getBoundingClientRect().width,
-        bottom: (parseInt(other.style.top, 10) || 0) + other.getBoundingClientRect().height
-      };
-      return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-    });
-  }
 }
 
 async function loadAll() {
