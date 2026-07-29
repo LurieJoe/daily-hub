@@ -1220,8 +1220,10 @@ async function sendDirectChat() {
 }
 
 async function quickComposeTeams() {
-  const intent = $("#teams-quick").value.trim();
+  const input = $("#teams-quick");
+  const intent = input.value.trim();
   if (!intent) return;
+  input.value = "";
   $("#teams-status").textContent = "Composing...";
   try {
     const result = await api("/api/teams/quick-compose", {

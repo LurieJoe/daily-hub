@@ -1422,8 +1422,19 @@ async function createOneOnOneChat(email) {
 
 async function sendTeamsDirect(email, content) {
   const chatId = await createOneOnOneChat(email);
-  await sendTeamsMessage(chatId, content);
-  return { ok: true, chatId };
+  try {
+    await workiqJson([
+      "do-action",
+      "--url",
+      `/chats/${graphId(chatId)}/messages`,
+      "--body",
+      JSON.stringify({ body: { contentType: "text", content } })
+    ], { timeout: 45_000 });
+    return { ok: true, chatId, transport: "graph" };
+  } catch {
+    await sendTeamsMessage(chatId, content);
+    return { ok: true, chatId, transport: "agency" };
+  }
 }
 
 async function fetchRecentFiles() {
