@@ -17,6 +17,7 @@ const TASKS_PATH = path.join(DATA_DIR, "tasks.json");
 const CHANNELS_PATH = path.join(DATA_DIR, "followed-channels.json");
 const TEAMS_PREFS_PATH = path.join(DATA_DIR, "teams-prefs.json");
 const EMAIL_FEEDBACK_PATH = path.join(DATA_DIR, "email-feedback.json");
+const MOVED_MESSAGES_PATH = path.join(DATA_DIR, "moved-messages.json");
 const TRUST_DATA_FILES = [
   { key: "people", file: PEOPLE_PATH, label: "People contacts", sensitivity: "EUPII", source: "Local data/people.json" },
   { key: "shortcuts", file: SHORTCUTS_PATH, label: "Shortcuts", sensitivity: "May include URLs/file paths", source: "Local data/shortcuts.json" },
@@ -427,7 +428,10 @@ async function fetchOutlook() {
   ]);
   const inboxMessages = (inboxData.value || []).map(message => normalizeMessage({ ...message, sourceFolder: "inbox" }));
   const byId = new Map([...deletedUpdates, ...inboxMessages].map(message => [message.id, message]));
-  const merged = [...byId.values()].sort((a, b) => new Date(b.receivedDateTime || 0) - new Date(a.receivedDateTime || 0));
+  const movedIds = new Set((await getMovedMessages()).map(item => item.id));
+  const merged = [...byId.values()]
+    .filter(message => !movedIds.has(message.id))
+    .sort((a, b) => new Date(b.receivedDateTime || 0) - new Date(a.receivedDateTime || 0));
   return enrichOutlookMessageSignals(await enrichOutlookMeetingDetails(merged));
 }
 
@@ -623,6 +627,20 @@ async function getEmailFeedback() {
 
 async function saveEmailFeedback(rows) {
   await writeJsonFile(EMAIL_FEEDBACK_PATH, rows.slice(0, 200));
+}
+
+async function getMovedMessages() {
+  const rows = await readJsonFile(MOVED_MESSAGES_PATH, []);
+  const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  return Array.isArray(rows)
+    ? rows.filter(row => row.id && new Date(row.movedAt || 0).getTime() > cutoff)
+    : [];
+}
+
+async function rememberMovedMessage(id, destinationPath = "") {
+  const rows = (await getMovedMessages()).filter(row => row.id !== id);
+  rows.unshift({ id, destinationPath, movedAt: new Date().toISOString() });
+  await writeJsonFile(MOVED_MESSAGES_PATH, rows.slice(0, 300));
 }
 
 function fallbackEmailSuggestion(message) {
@@ -923,7 +941,12 @@ async function moveMessage(id, destinationId, destinationPath = "") {
   if (!target) throw new Error("destinationId is required");
   const message = await fetchMessage(id).catch(() => null);
   if (message && destinationPath && /^Inbox\s*\//i.test(destinationPath)) {
-    await moveMessageViaOutlookCom(message, destinationPath);
+    try {
+      await moveMessageViaOutlookCom(message, destinationPath);
+    } catch (error) {
+      if (!/Message not found in Outlook inbox for move/i.test(error.message)) throw error;
+    }
+    await rememberMovedMessage(id, destinationPath);
     setTimeout(() => refreshCache("outlook", fetchOutlook).catch(() => {}), 0);
     return { ok: true, moved: true, transport: "outlook-com" };
   }
@@ -934,6 +957,7 @@ async function moveMessage(id, destinationId, destinationPath = "") {
     "--body",
     JSON.stringify({ destinationId: target })
   ]);
+  await rememberMovedMessage(id, destinationPath || target);
   return { ok: true, moved: true };
 }
 
