@@ -892,6 +892,7 @@ function renderSkills() {
         <textarea class="textarea skill-context" rows="3" placeholder="What should the skill do?"></textarea>
         <div class="item-actions">
           <button class="small primary" data-skill-launch="${escapeHtml(skill.name)}">Launch</button>
+          <button class="small ghost" data-skill-refresh="${escapeHtml(skill.name)}">Refresh</button>
         </div>
       </div>
     </article>
@@ -1684,6 +1685,17 @@ async function launchSkill(skillName, card) {
   } else {
     toast(`Launched /${skillName} in Copilot CLI.`);
   }
+  resetSkillTile(card);
+}
+
+function resetSkillTile(card) {
+  if (!card) return;
+  const runtime = card.querySelector(".skill-runtime");
+  const file = card.querySelector(".skill-file");
+  const context = card.querySelector(".skill-context");
+  if (runtime) runtime.value = "copilot";
+  if (file) file.value = "";
+  if (context) context.value = "";
 }
 
 function connectEvents() {
@@ -1878,6 +1890,12 @@ function bindEvents() {
 
     const skillName = event.target.closest("[data-skill-launch]")?.dataset.skillLaunch;
     if (skillName) launchSkill(skillName, event.target.closest(".skill-card"));
+
+    const skillRefresh = event.target.closest("[data-skill-refresh]")?.dataset.skillRefresh;
+    if (skillRefresh) {
+      resetSkillTile(event.target.closest(".skill-card"));
+      toast(`Refreshed /${skillRefresh}.`);
+    }
 
     const skillRemove = event.target.closest("[data-skill-remove]")?.dataset.skillRemove;
     if (skillRemove) removeSkillTile(skillRemove);
