@@ -269,7 +269,11 @@ function extractJson(text) {
   return JSON.parse(text.slice(start, end + 1));
 }
 
-function workiq(args, options = {}) {
+function isWorkIqEulaMessage(value = "") {
+  return /accept the End User License|workiq accept-eula|github\.com\/microsoft\/work-iq/i.test(String(value || ""));
+}
+
+function workiqRaw(args, options = {}) {
   return new Promise((resolve, reject) => {
     const directArgs = fs.existsSync(WORKIQ_RUNNER) && fs.existsSync(WORKIQ_NODE) && fs.existsSync(WORKIQ_WRAPPER) && fs.existsSync(WORKIQ_EXE)
       ? [WORKIQ_NODE, WORKIQ_WRAPPER, WORKIQ_EXE, ...args]
@@ -291,7 +295,19 @@ function workiq(args, options = {}) {
   });
 }
 
-function workiqAsk(prompt, options = {}) {
+async function workiq(args, options = {}) {
+  try {
+    return await workiqRaw(args, options);
+  } catch (error) {
+    if (!options.skipEulaRetry && isWorkIqEulaMessage(error.message)) {
+      await ensureWorkIqEulaAccepted();
+      return workiqRaw(args, { ...options, skipEulaRetry: true });
+    }
+    throw error;
+  }
+}
+
+function workiqAskRaw(prompt, options = {}) {
   return new Promise((resolve, reject) => {
     if (!fs.existsSync(WORKIQ_RUNNER) || !fs.existsSync(WORKIQ_NODE) || !fs.existsSync(WORKIQ_WRAPPER) || !fs.existsSync(WORKIQ_EXE)) {
       reject(new Error("WorkIQ direct wrapper is not available"));
@@ -321,6 +337,18 @@ function workiqAsk(prompt, options = {}) {
     child.stdin.write(String(prompt || "") + "\n");
     child.stdin.end();
   });
+}
+
+async function workiqAsk(prompt, options = {}) {
+  try {
+    return await workiqAskRaw(prompt, options);
+  } catch (error) {
+    if (!options.skipEulaRetry && isWorkIqEulaMessage(error.message)) {
+      await ensureWorkIqEulaAccepted();
+      return workiqAskRaw(prompt, { ...options, skipEulaRetry: true });
+    }
+    throw error;
+  }
 }
 
 function cmdQuote(value) {
@@ -358,7 +386,7 @@ async function workiqJson(args, options) {
 
 async function ensureWorkIqEulaAccepted() {
   try {
-    await workiq(["accept-eula"], { timeout: 30_000 });
+    await workiqRaw(["accept-eula"], { timeout: 30_000, skipEulaRetry: true });
   } catch (error) {
     console.warn(`[workiq] EULA preflight failed: ${error.message}`);
   }
