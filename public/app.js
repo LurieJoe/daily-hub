@@ -1882,6 +1882,20 @@ async function clearTrustData(target) {
   await Promise.allSettled([loadTrustInventory(), loadAll()]);
 }
 
+async function acceptWorkIqEula() {
+  const button = $("#trust-workiq-eula");
+  button.disabled = true;
+  try {
+    await api("/api/trust/workiq-eula", { method: "POST", body: "{}" });
+    toast("WorkIQ EULA accepted.");
+    await Promise.allSettled([loadOutlook(), loadToday()]);
+  } catch (error) {
+    toast(`WorkIQ EULA failed: ${error.message}`);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function launchSkill(skillName, card) {
   const runtime = card.querySelector(".skill-runtime")?.value || "copilot";
   const filePath = card.querySelector(".skill-file")?.value.trim() || "";
@@ -1939,6 +1953,7 @@ function bindEvents() {
   $("#privacy-toggle").addEventListener("click", () => applyPrivacyMode(localStorage.getItem("daily-hub-privacy-mode") !== "1"));
   $("#trust-refresh").addEventListener("click", loadTrustInventory);
   $("#trust-export").addEventListener("click", exportTrustData);
+  $("#trust-workiq-eula").addEventListener("click", acceptWorkIqEula);
   $("#dashboard-reset").addEventListener("click", () => {
     if (!confirm("Reset Dashboard tile positions and sizes? Skills layout will not change.")) return;
     updateActiveLayout({ layout: {}, collapsed: [] });

@@ -285,9 +285,14 @@ function workiqRaw(args, options = {}) {
       timeout: options.timeout || 60_000,
       maxBuffer: options.maxBuffer || 8 * 1024 * 1024
     }, (error, stdout, stderr) => {
+      const output = (stderr || stdout || "").trim();
       if (error) {
-        const detail = (stderr || stdout || error.message).trim();
+        const detail = output || error.message;
         reject(new Error(detail));
+        return;
+      }
+      if (isWorkIqEulaMessage(output)) {
+        reject(new Error(output));
         return;
       }
       resolve(stdout);
@@ -331,8 +336,14 @@ function workiqAskRaw(prompt, options = {}) {
     });
     child.on("close", code => {
       clearTimeout(timer);
-      if (code === 0) resolve(stdout);
-      else reject(new Error((stderr || stdout || `WorkIQ ask exited ${code}`).trim()));
+      const output = (stderr || stdout || "").trim();
+      if (isWorkIqEulaMessage(output)) {
+        reject(new Error(output));
+      } else if (code === 0) {
+        resolve(stdout);
+      } else {
+        reject(new Error(output || `WorkIQ ask exited ${code}`));
+      }
     });
     child.stdin.write(String(prompt || "") + "\n");
     child.stdin.end();
@@ -2450,6 +2461,12 @@ async function routeApi(req, res, url) {
     const entry = TRUST_DATA_FILES.find(item => item.key === target);
     if (!entry) return sendJson(res, 400, { error: "Unknown clear target" });
     await writeJsonFile(entry.file, []);
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/trust/workiq-eula") {
+    await ensureWorkIqEulaAccepted();
     sendJson(res, 200, { ok: true });
     return;
   }

@@ -14,14 +14,14 @@
   <title>Daily Hub</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <script>
-    window.DAILY_HUB_VERSION = "20260730-1202";
+    window.DAILY_HUB_VERSION = "20260730-1511";
     try {
       const key = "daily-hub-loaded-version";
       localStorage.setItem(key, window.DAILY_HUB_VERSION);
       if (location.search.startsWith("?v=")) history.replaceState(null, "", location.pathname);
     } catch {}
   </script>
-  <link rel="stylesheet" href="/styles.css?v=20260730-1202">
+  <link rel="stylesheet" href="/styles.css?v=20260730-1511">
 </head>
 <body>
   <header class="app-header">
@@ -240,6 +240,7 @@
             <button class="ghost" data-clear-trust="filePrefs">Clear Recent Files pin/hide preferences</button>
             <button class="ghost" data-clear-trust="notes">Clear Scratchpad notes</button>
             <button class="ghost" data-clear-trust="tasks">Clear local tasks</button>
+            <button class="ghost" id="trust-workiq-eula">Accept WorkIQ EULA</button>
           </div>
         </section>
       </div>
@@ -487,6 +488,6 @@
   </dialog>
 
   <div id="toast" class="toast"></div>
-  <script src="/app.js?v=20260730-1202"></script>
+  <script src="/app.js?v=20260730-1511"></script>
 </body>
 </html>
