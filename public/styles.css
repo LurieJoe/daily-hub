@@ -630,6 +630,13 @@ button:disabled {
   padding: 16px;
 }
 
+.trust-version {
+  padding: 0 16px 14px;
+  text-align: right;
+  color: var(--cp-text-muted);
+  font-size: 0.82rem;
+}
+
 .hidden {
   display: none !important;
 }
