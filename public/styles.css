@@ -1279,12 +1279,24 @@ a.small {
   display: grid;
   grid-template-columns: minmax(210px, 0.9fr) minmax(0, 1.35fr);
   gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tile-body.split {
+  overflow: hidden;
+}
+
+.split > div {
+  min-height: 0;
+  overflow: auto;
 }
 
 .conversation {
   min-height: 100%;
   border-left: 1px solid var(--cp-border);
   padding-left: 10px;
+  overflow: auto;
 }
 
 .inline-reply,

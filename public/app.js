@@ -521,6 +521,9 @@ async function openChat(chatId) {
       <article class="item">
         <div class="item-title"><span>${escapeHtml(chat.topic || chat.directEmail)}</span></div>
         <div class="item-preview">Send a 1:1 Teams message to ${escapeHtml(chat.directEmail)}.</div>
+        <div class="item-actions visible-actions">
+          <button class="small primary" id="teams-reply">Message</button>
+        </div>
       </article>
       ${renderInlineTeamsComposer(chat)}
     `;
@@ -542,6 +545,9 @@ async function openChat(chatId) {
           </article>
         `).join("")}
       </div>
+      <div class="item-actions visible-actions">
+        <button class="small primary" id="teams-reply">Reply</button>
+      </div>
       ${renderInlineTeamsComposer(chat)}
     `;
   } catch (error) {
@@ -551,7 +557,7 @@ async function openChat(chatId) {
 
 function renderInlineTeamsComposer(chat) {
   return `
-    <div class="inline-reply" id="teams-inline-reply">
+    <div class="inline-reply hidden" id="teams-inline-reply">
       <div class="item-title"><span>Reply to ${escapeHtml(chat?.topic || chat?.members?.join(", ") || "Teams chat")}</span></div>
       <input id="teams-inline-instruction" class="input" placeholder="Optional AI instruction">
       <div class="reply-actions">
@@ -1068,6 +1074,9 @@ function clearReplySource() {
 async function openTeamsReply() {
   if (!state.activeChatId) return;
   if (!$("#teams-inline-reply")) await openChat(state.activeChatId);
+  const composer = $("#teams-inline-reply");
+  composer?.classList.remove("hidden");
+  composer?.scrollIntoView({ block: "nearest" });
   $("#teams-inline-body")?.focus();
 }
 
@@ -2001,6 +2010,7 @@ function bindEvents() {
       $("#teams-inline-body").value = "";
       $("#teams-inline-instruction").value = "";
       $("#teams-inline-status").textContent = "";
+      $("#teams-inline-reply")?.classList.add("hidden");
     }
     if (event.target.closest("#channel-reply")) openChannelReply();
 
