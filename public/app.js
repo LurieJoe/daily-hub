@@ -116,6 +116,12 @@ function timeAgo(value) {
   return date.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
+function updatedLabel(value) {
+  const label = timeAgo(value);
+  if (!label) return "Ready";
+  return label === "now" ? "Updated just now" : `Updated ${label} ago`;
+}
+
 function openChannelReply() {
   const message = state.selectedChannelMessage;
   if (!message) return;
@@ -191,7 +197,7 @@ async function loadOutlook() {
     renderOutlook();
     hydrateMeetingDetails();
     loadEmailSuggestions();
-    $("#outlook-status").textContent = result.updatedAt ? `Updated ${timeAgo(result.updatedAt)} ago` : "Ready";
+    $("#outlook-status").textContent = result.updatedAt ? updatedLabel(result.updatedAt) : "Ready";
   } catch (error) {
     $("#outlook-status").textContent = "Error";
     $("#outlook-list").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
@@ -427,7 +433,7 @@ async function loadTeams() {
     state.teams = result.data?.chats || [];
     state.channels = result.data?.channels || [];
     renderTeams();
-    $("#teams-status").textContent = result.updatedAt ? `Updated ${timeAgo(result.updatedAt)} ago` : "Ready";
+    $("#teams-status").textContent = result.updatedAt ? updatedLabel(result.updatedAt) : "Ready";
   } catch (error) {
     $("#teams-status").textContent = "Error";
     $("#teams-list").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
