@@ -1213,6 +1213,10 @@ a.small {
   transition: opacity 120ms ease;
 }
 
+.item-actions.visible-actions {
+  opacity: 1;
+}
+
 .item:hover .item-actions,
 .item:focus-within .item-actions {
   opacity: 1;
@@ -1281,6 +1285,21 @@ a.small {
   min-height: 100%;
   border-left: 1px solid var(--cp-border);
   padding-left: 10px;
+}
+
+.inline-reply,
+.reply-source {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid var(--cp-border);
+  border-radius: 12px;
+  background: var(--cp-surface-soft);
+}
+
+.inline-reply {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
 }
 
 .empty {

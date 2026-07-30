@@ -521,10 +521,8 @@ async function openChat(chatId) {
       <article class="item">
         <div class="item-title"><span>${escapeHtml(chat.topic || chat.directEmail)}</span></div>
         <div class="item-preview">Send a 1:1 Teams message to ${escapeHtml(chat.directEmail)}.</div>
-        <div class="item-actions">
-          <button class="small primary" id="teams-reply">Message</button>
-        </div>
       </article>
+      ${renderInlineTeamsComposer(chat)}
     `;
     return;
   }
@@ -544,12 +542,67 @@ async function openChat(chatId) {
           </article>
         `).join("")}
       </div>
-      <div class="item-actions">
-        <button class="small primary" id="teams-reply">Reply</button>
-      </div>
+      ${renderInlineTeamsComposer(chat)}
     `;
   } catch (error) {
     panel.innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function renderInlineTeamsComposer(chat) {
+  return `
+    <div class="inline-reply" id="teams-inline-reply">
+      <div class="item-title"><span>Reply to ${escapeHtml(chat?.topic || chat?.members?.join(", ") || "Teams chat")}</span></div>
+      <input id="teams-inline-instruction" class="input" placeholder="Optional AI instruction">
+      <div class="reply-actions">
+        <button type="button" class="ghost" id="teams-inline-compose">AI Compose</button>
+        <span id="teams-inline-status" class="muted"></span>
+      </div>
+      <textarea id="teams-inline-body" class="textarea" rows="4" placeholder="Write a reply..."></textarea>
+      <div class="item-actions visible-actions">
+        <button type="button" class="primary small" id="teams-inline-send">Send reply</button>
+        <button type="button" class="ghost small" id="teams-inline-clear">Clear</button>
+      </div>
+    </div>
+  `;
+}
+
+async function composeInlineTeamsReply() {
+  if (!state.activeChatId) return;
+  const button = $("#teams-inline-compose");
+  const status = $("#teams-inline-status");
+  button.disabled = true;
+  status.textContent = "Composing...";
+  try {
+    const result = await api(`/api/teams/chats/${encodeURIComponent(state.activeChatId)}/compose`, {
+      method: "POST",
+      body: JSON.stringify({ instruction: $("#teams-inline-instruction").value || "Write a concise reply to this Teams chat." })
+    });
+    $("#teams-inline-body").value = appendAiSignature(result.draft || "", "teams");
+    status.textContent = "Review before sending.";
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function sendInlineTeamsReply() {
+  if (!state.activeChatId) return;
+  const content = $("#teams-inline-body").value.trim();
+  if (!content) return toast("Write or compose a reply first.");
+  $("#teams-inline-status").textContent = "Sending...";
+  try {
+    await api(`/api/teams/chats/${encodeURIComponent(state.activeChatId)}/send`, {
+      method: "POST",
+      body: JSON.stringify({ content: formatTeamsOutbound(content) })
+    });
+    $("#teams-inline-body").value = "";
+    $("#teams-inline-instruction").value = "";
+    $("#teams-inline-status").textContent = "Sent.";
+    openChat(state.activeChatId);
+  } catch (error) {
+    $("#teams-inline-status").textContent = `Send failed: ${error.message}`;
   }
 }
 
@@ -984,28 +1037,38 @@ async function openOutlookReply(id) {
   $("#reply-kind").textContent = "Outlook reply";
   $("#reply-title").textContent = message.subject || "Reply";
   $("#reply-context").textContent = `To ${message.from?.name || message.from?.address || "sender"}`;
+  renderReplySource(message);
   $("#reply-instruction").value = "";
   $("#reply-body").value = "";
   $("#compose-status").textContent = state.config?.automation?.outlook === "suggest" ? "AI Compose is ready." : "";
   $("#reply-dialog").showModal();
 }
 
+function renderReplySource(message) {
+  const source = $("#reply-source");
+  if (!source) return;
+  const text = cleanForwardedText(message.body?.content || message.preview || "").slice(0, 700);
+  source.classList.remove("hidden");
+  source.innerHTML = `
+    <div class="item-title">
+      <span>Latest email from ${escapeHtml(message.from?.name || message.from?.address || "sender")}</span>
+      <button type="button" class="small ghost" data-reply-open-source="${encodeURIComponent(message.id)}">Open full email</button>
+    </div>
+    <div class="item-preview">${escapeHtml(text)}${text.length >= 700 ? "..." : ""}</div>
+  `;
+}
+
+function clearReplySource() {
+  const source = $("#reply-source");
+  if (!source) return;
+  source.classList.add("hidden");
+  source.innerHTML = "";
+}
+
 async function openTeamsReply() {
   if (!state.activeChatId) return;
-  const chat = state.teams.find(item => item.id === state.activeChatId);
-  state.reply = {
-    kind: chat?.directEmail ? "direct" : "teams",
-    id: state.activeChatId,
-    title: chat?.topic || chat?.members?.join(", ") || "Teams chat",
-    context: chat
-  };
-  $("#reply-kind").textContent = "Teams reply";
-  $("#reply-title").textContent = state.reply.title;
-  $("#reply-context").textContent = "Reply in the selected Teams chat.";
-  $("#reply-instruction").value = "";
-  $("#reply-body").value = "";
-  $("#compose-status").textContent = state.config?.automation?.teams === "suggest" ? "AI Compose is ready." : "";
-  $("#reply-dialog").showModal();
+  if (!$("#teams-inline-reply")) await openChat(state.activeChatId);
+  $("#teams-inline-body")?.focus();
 }
 
 async function composeReply() {
@@ -1932,7 +1995,17 @@ function bindEvents() {
     }
 
     if (event.target.closest("#teams-reply")) openTeamsReply();
+    if (event.target.closest("#teams-inline-compose")) composeInlineTeamsReply();
+    if (event.target.closest("#teams-inline-send")) sendInlineTeamsReply();
+    if (event.target.closest("#teams-inline-clear")) {
+      $("#teams-inline-body").value = "";
+      $("#teams-inline-instruction").value = "";
+      $("#teams-inline-status").textContent = "";
+    }
     if (event.target.closest("#channel-reply")) openChannelReply();
+
+    const replySource = event.target.closest("[data-reply-open-source]")?.dataset.replyOpenSource;
+    if (replySource) openMail(decodeURIComponent(replySource));
 
     const channelMessage = event.target.closest("[data-channel-message]");
     if (channelMessage) openChannelMessage(channelMessage.dataset.channelMessage, channelMessage.dataset.teamId, channelMessage.dataset.channelId);
