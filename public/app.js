@@ -1685,6 +1685,8 @@ function handleLayoutSelect(value) {
 
 async function loadTrustInventory() {
   const data = await api("/api/trust/inventory");
+  const version = $("#trust-version");
+  if (version) version.value = window.DAILY_HUB_VERSION || "";
   $("#trust-surfaces").innerHTML = data.dataSurfaces.map(surface => `
     <article class="item">
       <div class="item-title"><span>${escapeHtml(surface.area)}</span><span class="time">${escapeHtml(surface.risk)}</span></div>

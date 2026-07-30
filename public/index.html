@@ -14,19 +14,14 @@
   <title>Daily Hub</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <script>
-    window.DAILY_HUB_VERSION = "20260729-1618";
+    window.DAILY_HUB_VERSION = "20260730-0735";
     try {
       const key = "daily-hub-loaded-version";
-      const current = localStorage.getItem(key);
-      if (current && current !== window.DAILY_HUB_VERSION && !location.search.includes("v=" + window.DAILY_HUB_VERSION)) {
-        localStorage.setItem(key, window.DAILY_HUB_VERSION);
-        location.replace(location.pathname + "?v=" + window.DAILY_HUB_VERSION);
-      } else {
-        localStorage.setItem(key, window.DAILY_HUB_VERSION);
-      }
+      localStorage.setItem(key, window.DAILY_HUB_VERSION);
+      if (location.search.startsWith("?v=")) history.replaceState(null, "", location.pathname);
     } catch {}
   </script>
-  <link rel="stylesheet" href="/styles.css?v=20260729-1618">
+  <link rel="stylesheet" href="/styles.css?v=20260730-0735">
 </head>
 <body>
   <header class="app-header">
@@ -239,6 +234,8 @@
         </section>
         <section>
           <h3 class="section-title">Data controls</h3>
+          <label class="label" for="trust-version">Daily Hub version</label>
+          <input id="trust-version" class="input" readonly>
           <div class="stack">
             <button class="ghost" data-clear-trust="cache">Clear live cache</button>
             <button class="ghost" data-clear-trust="emailFeedback">Clear AI email feedback</button>
@@ -473,6 +470,6 @@
   </dialog>
 
   <div id="toast" class="toast"></div>
-  <script src="/app.js?v=20260729-1618"></script>
+  <script src="/app.js?v=20260730-0735"></script>
 </body>
 </html>
