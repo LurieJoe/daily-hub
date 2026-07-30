@@ -356,6 +356,14 @@ async function workiqJson(args, options) {
   return extractJson(await workiq(args, options));
 }
 
+async function ensureWorkIqEulaAccepted() {
+  try {
+    await workiq(["accept-eula"], { timeout: 30_000 });
+  } catch (error) {
+    console.warn(`[workiq] EULA preflight failed: ${error.message}`);
+  }
+}
+
 function graphId(id) {
   return encodeURIComponent(id);
 }
@@ -2930,8 +2938,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 fsp.mkdir(DATA_DIR, { recursive: true })
-  .then(() => {
+  .then(async () => {
     startupTrustGuard();
+    await ensureWorkIqEulaAccepted();
     startPolling();
     server.listen(config.port, config.host, () => {
       console.log(`Daily Hub running at http://${config.host}:${config.port}`);
