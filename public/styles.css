@@ -1439,6 +1439,14 @@ dialog::backdrop {
   color: var(--cp-text);
 }
 
+#meeting-reminder-list .item-actions {
+  opacity: 1;
+}
+
+#meeting-reminder-list .item {
+  border-bottom: 1px solid var(--cp-border);
+}
+
 .dialog-header {
   display: flex;
   justify-content: space-between;

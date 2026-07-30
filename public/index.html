@@ -14,14 +14,14 @@
   <title>Daily Hub</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <script>
-    window.DAILY_HUB_VERSION = "20260730-1055";
+    window.DAILY_HUB_VERSION = "20260730-1202";
     try {
       const key = "daily-hub-loaded-version";
       localStorage.setItem(key, window.DAILY_HUB_VERSION);
       if (location.search.startsWith("?v=")) history.replaceState(null, "", location.pathname);
     } catch {}
   </script>
-  <link rel="stylesheet" href="/styles.css?v=20260730-1055">
+  <link rel="stylesheet" href="/styles.css?v=20260730-1202">
 </head>
 <body>
   <header class="app-header">
@@ -445,6 +445,23 @@
     </form>
   </dialog>
 
+  <dialog id="meeting-reminder-dialog">
+    <form method="dialog" class="dialog-card narrow">
+      <div class="dialog-header">
+        <div>
+          <p class="eyebrow">Meeting reminder</p>
+          <h2>Starting soon</h2>
+        </div>
+        <button class="ghost small icon-action" value="cancel" title="Close">×</button>
+      </div>
+      <div class="list compact" id="meeting-reminder-list"></div>
+      <div class="dialog-footer">
+        <button type="button" class="ghost" id="meeting-reminder-snooze-all">Snooze all</button>
+        <button type="button" class="primary" id="meeting-reminder-dismiss-all">Dismiss all</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="chat-dialog">
     <form method="dialog" class="dialog-card">
       <div class="dialog-header">
@@ -470,6 +487,6 @@
   </dialog>
 
   <div id="toast" class="toast"></div>
-  <script src="/app.js?v=20260730-1055"></script>
+  <script src="/app.js?v=20260730-1202"></script>
 </body>
 </html>

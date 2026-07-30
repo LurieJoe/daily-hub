@@ -24,6 +24,7 @@ const state = {
   moveFolderSearchTimer: null,
   moveFolderSearchId: 0,
   mailFolders: [],
+  activeReminders: [],
   reply: null
 };
 
@@ -54,6 +55,7 @@ const LEGACY_DASHBOARD_LAYOUT_KEY = "daily-hub-dashboard-freeform-layout";
 const LEGACY_DASHBOARD_COLLAPSED_KEY = "daily-hub-dashboard-collapsed-tiles";
 const RECENT_MOVE_FOLDERS_KEY = "daily-hub-recent-move-folders";
 const SKILL_TILE_META_KEY = "daily-hub-skill-tile-meta";
+const MEETING_REMINDERS_KEY = "daily-hub-meeting-reminders";
 
 function escapeHtml(value = "") {
   return String(value)
@@ -662,6 +664,7 @@ async function loadToday() {
     const result = await api("/api/today");
     state.today = result.data || {};
     renderToday();
+    checkMeetingReminders();
   } catch (error) {
     $("#today-meetings").innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
   }
@@ -753,6 +756,93 @@ function formatEventTime(eventDateTime) {
   if (!value) return "";
   const suffix = eventDateTime.timeZone === "UTC" && !/[zZ]|[+-]\d\d:\d\d$/.test(value) ? "Z" : "";
   return new Date(`${value}${suffix}`).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function eventDate(eventDateTime) {
+  const value = eventDateTime?.dateTime;
+  if (!value) return null;
+  const suffix = eventDateTime.timeZone === "UTC" && !/[zZ]|[+-]\d\d:\d\d$/.test(value) ? "Z" : "";
+  return new Date(`${value}${suffix}`);
+}
+
+function reminderState() {
+  try {
+    return JSON.parse(localStorage.getItem(MEETING_REMINDERS_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveReminderState(value) {
+  localStorage.setItem(MEETING_REMINDERS_KEY, JSON.stringify(value));
+}
+
+function reminderEligible(meeting, now = new Date()) {
+  if (!meeting || meeting.isAllDay) return false;
+  if (/\b(oof|out of office|pto|vacation|holiday|focus\s*time|canceled:)\b/i.test(meeting.subject || "")) return false;
+  const start = eventDate(meeting.start);
+  if (!start) return false;
+  const minutes = (start.getTime() - now.getTime()) / 60000;
+  if (minutes < 0 || minutes > 15) return false;
+  const stateMap = reminderState();
+  const reminder = stateMap[meeting.id] || {};
+  if (reminder.dismissedForStart === meeting.start?.dateTime) return false;
+  if (reminder.snoozedUntil && Date.parse(reminder.snoozedUntil) > now.getTime()) return false;
+  return true;
+}
+
+function checkMeetingReminders() {
+  const meetings = (state.today.meetingsToday || []).filter(meeting => reminderEligible(meeting));
+  if (!meetings.length || $("#meeting-reminder-dialog")?.open) return;
+  state.activeReminders = meetings;
+  renderMeetingReminderModal();
+  $("#meeting-reminder-dialog").showModal();
+}
+
+function renderMeetingReminderModal() {
+  $("#meeting-reminder-list").innerHTML = state.activeReminders.map(meeting => `
+    <article class="item">
+      <div class="item-title">
+        <span>${escapeHtml(meeting.subject || "Meeting")}</span>
+        <span class="time">${formatEventTime(meeting.start)}</span>
+      </div>
+      <div class="item-subtitle">${escapeHtml([meeting.location, meeting.organizer ? `Organizer: ${meeting.organizer}` : ""].filter(Boolean).join(" · "))}</div>
+      <div class="item-actions visible-actions">
+        ${meeting.onlineMeetingUrl ? `<a class="small ghost" href="${escapeHtml(meeting.onlineMeetingUrl)}" target="_blank" rel="noreferrer">Join</a>` : ""}
+        ${meeting.webLink ? `<a class="small ghost" href="${escapeHtml(meeting.webLink)}" target="_blank" rel="noreferrer">Open</a>` : ""}
+        <button type="button" class="small ghost" data-reminder-snooze="${escapeHtml(meeting.id)}">Snooze</button>
+        <button type="button" class="small primary" data-reminder-dismiss="${escapeHtml(meeting.id)}">Dismiss</button>
+      </div>
+    </article>
+  `).join("");
+}
+
+function snoozeReminder(id) {
+  const meeting = state.activeReminders.find(item => item.id === id);
+  if (!meeting) return;
+  const start = eventDate(meeting.start);
+  const fiveBefore = new Date(start.getTime() - 5 * 60000);
+  const snoozedUntil = new Date(Math.max(Date.now() + 60_000, fiveBefore.getTime()));
+  const stateMap = reminderState();
+  stateMap[id] = { ...(stateMap[id] || {}), snoozedUntil: snoozedUntil.toISOString(), start: meeting.start?.dateTime };
+  saveReminderState(stateMap);
+  state.activeReminders = state.activeReminders.filter(item => item.id !== id);
+  updateReminderDialogAfterAction();
+}
+
+function dismissReminder(id) {
+  const meeting = state.activeReminders.find(item => item.id === id);
+  if (!meeting) return;
+  const stateMap = reminderState();
+  stateMap[id] = { ...(stateMap[id] || {}), dismissedForStart: meeting.start?.dateTime, dismissedAt: new Date().toISOString() };
+  saveReminderState(stateMap);
+  state.activeReminders = state.activeReminders.filter(item => item.id !== id);
+  updateReminderDialogAfterAction();
+}
+
+function updateReminderDialogAfterAction() {
+  if (state.activeReminders.length) renderMeetingReminderModal();
+  else $("#meeting-reminder-dialog").close();
 }
 
 async function addTask() {
@@ -1950,6 +2040,20 @@ function bindEvents() {
     const todayMeeting = event.target.closest("[data-today-meeting]")?.dataset.todayMeeting;
     if (todayMeeting && !event.target.closest("a, button")) openTodayMeeting(decodeURIComponent(todayMeeting));
 
+    const reminderSnooze = event.target.closest("[data-reminder-snooze]")?.dataset.reminderSnooze;
+    if (reminderSnooze) snoozeReminder(reminderSnooze);
+
+    const reminderDismiss = event.target.closest("[data-reminder-dismiss]")?.dataset.reminderDismiss;
+    if (reminderDismiss) dismissReminder(reminderDismiss);
+
+    if (event.target.closest("#meeting-reminder-snooze-all")) {
+      [...state.activeReminders].forEach(meeting => snoozeReminder(meeting.id));
+    }
+
+    if (event.target.closest("#meeting-reminder-dismiss-all")) {
+      [...state.activeReminders].forEach(meeting => dismissReminder(meeting.id));
+    }
+
     const meetingResponse = event.target.closest("[data-meeting-response]");
     if (meetingResponse) respondMeeting(decodeURIComponent(meetingResponse.dataset.meetingResponse), meetingResponse.dataset.response);
 
@@ -2383,3 +2487,4 @@ applyTheme(localStorage.getItem("daily-hub-theme") || "system");
 applyPrivacyMode(localStorage.getItem("daily-hub-privacy-mode") === "1");
 switchView(localStorage.getItem("daily-hub-view") || "dashboard");
 loadAll();
+setInterval(checkMeetingReminders, 60_000);
