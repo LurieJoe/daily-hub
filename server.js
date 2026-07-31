@@ -19,6 +19,7 @@ const TEAMS_PREFS_PATH = path.join(DATA_DIR, "teams-prefs.json");
 const EMAIL_FEEDBACK_PATH = path.join(DATA_DIR, "email-feedback.json");
 const MOVED_MESSAGES_PATH = path.join(DATA_DIR, "moved-messages.json");
 const TRUST_DATA_FILES = [
+  { key: "config", file: CONFIG_PATH, label: "Daily Hub config", sensitivity: "Polling settings and optional AI signatures", source: "config.json" },
   { key: "people", file: PEOPLE_PATH, label: "People contacts", sensitivity: "EUPII", source: "Local data/people.json" },
   { key: "shortcuts", file: SHORTCUTS_PATH, label: "Shortcuts", sensitivity: "May include URLs/file paths", source: "Local data/shortcuts.json" },
   { key: "notes", file: NOTES_PATH, label: "Scratchpad notes", sensitivity: "User-entered notes", source: "Local data/notes.json" },
@@ -26,7 +27,8 @@ const TRUST_DATA_FILES = [
   { key: "followedChannels", file: CHANNELS_PATH, label: "Followed Teams channels", sensitivity: "Team/channel identifiers", source: "Local data/followed-channels.json" },
   { key: "teamsPrefs", file: TEAMS_PREFS_PATH, label: "Teams preferences", sensitivity: "Pinned chat identifiers", source: "Local data/teams-prefs.json" },
   { key: "filePrefs", file: FILE_PREFS_PATH, label: "Recent Files preferences", sensitivity: "Hidden/pinned file paths or URLs", source: "Local data/file-prefs.json" },
-  { key: "emailFeedback", file: EMAIL_FEEDBACK_PATH, label: "AI email feedback", sensitivity: "Email subjects and correction reasons", source: "Local data/email-feedback.json" }
+  { key: "emailFeedback", file: EMAIL_FEEDBACK_PATH, label: "AI email feedback", sensitivity: "Email subjects and correction reasons", source: "Local data/email-feedback.json" },
+  { key: "movedMessages", file: MOVED_MESSAGES_PATH, label: "Moved Outlook messages", sensitivity: "Message IDs and destination folder paths", source: "Local data/moved-messages.json" }
 ];
 const WORKIQ = path.join(os.homedir(), ".scout", "bin", "workiq.cmd");
 const AGENCY_URL = "http://127.0.0.1:9100/";
@@ -85,10 +87,12 @@ async function trustInventory() {
     dataSurfaces: [
       { area: "Outlook", data: "Subjects, senders, previews, bodies on open, meeting requests", storage: "Fetched live; AI feedback may store subject/reason locally", risk: "EUPII and business-sensitive content" },
       { area: "Teams", data: "Chat/channel names, senders, message text, followed channels", storage: "Fetched live; followed channel and pinned chat IDs stored locally", risk: "EUPII and business-sensitive content" },
+      { area: "Dashboard & Skills layout", data: "Named dashboard layouts, tile positions/sizes, added skill tiles, skill tile display names/descriptions, selected theme/view/privacy mode", storage: "Browser localStorage", risk: "May reveal work habits, preferred skills, local UI configuration" },
       { area: "People", data: "Names and email addresses", storage: "data/people.json", risk: "EUPII" },
       { area: "Recent Files", data: "File names, local paths, shared document URLs", storage: "Pinned/hidden preferences stored locally", risk: "Business-sensitive metadata" },
-      { area: "Today", data: "Calendar titles, OOF/vacation entries, meeting times, local tasks", storage: "Tasks stored locally; calendar fetched live", risk: "Schedule/location/availability sensitivity" },
-      { area: "AI", data: "Prompts may include email/chat/thread/meeting context", storage: "Email teaching feedback stored locally", risk: "Sensitive content in prompts" }
+      { area: "Today", data: "Calendar titles, OOF/vacation entries, meeting times, meeting reminder snooze/dismiss state, local tasks", storage: "Tasks stored locally; reminders stored in browser localStorage; calendar fetched live", risk: "Schedule/location/availability sensitivity" },
+      { area: "AI", data: "Prompts may include email/chat/thread/meeting context and recent shared resource signals", storage: "Email teaching feedback stored locally; AI signatures stored in config.json", risk: "Sensitive content in prompts" },
+      { area: "Move/triage state", data: "Recently used Outlook move folders and locally suppressed moved message IDs", storage: "Recent move folders in browser localStorage; moved message IDs in data/moved-messages.json", risk: "May reveal customer/project folder names and message routing" }
     ],
     localFiles,
     gitProtection: {
