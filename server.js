@@ -7,7 +7,7 @@ const { execFile, spawn, spawnSync } = require("child_process");
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
-const DATA_DIR = path.join(ROOT, "data");
+const DATA_DIR = process.env.DAILY_HUB_DATA_DIR || path.join(os.homedir(), "DailyHub", "data");
 const CONFIG_PATH = path.join(ROOT, "config.json");
 const FILE_PREFS_PATH = path.join(DATA_DIR, "file-prefs.json");
 const SHORTCUTS_PATH = path.join(DATA_DIR, "shortcuts.json");
@@ -2315,6 +2315,8 @@ function broadcast(event) {
 }
 
 function startPolling() {
+  console.log("Daily Hub background polling disabled; tiles refresh on page load or manual refresh.");
+  return;
   const jobs = [
     ["outlook", fetchOutlook, config.polling.outlookMs],
     ["teams", fetchTeams, config.polling.teamsMs],
