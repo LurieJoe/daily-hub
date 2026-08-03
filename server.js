@@ -197,6 +197,7 @@ const state = {
     skills: { data: [], error: null, updatedAt: null, fingerprint: "" }
   },
   folderIndex: { data: [], builtAt: 0, building: null },
+  refreshInFlight: new Set(),
   timers: []
 };
 
@@ -2297,6 +2298,8 @@ function fingerprint(data) {
 }
 
 async function refreshCache(key, loader) {
+  if (state.refreshInFlight.has(key)) return state.cache[key];
+  state.refreshInFlight.add(key);
   try {
     const data = await loader();
     const fp = fingerprint(data);
@@ -2306,7 +2309,10 @@ async function refreshCache(key, loader) {
   } catch (error) {
     state.cache[key].error = error.message;
     broadcast({ type: "error", tile: key, message: error.message });
+  } finally {
+    state.refreshInFlight.delete(key);
   }
+  return state.cache[key];
 }
 
 function broadcast(event) {
@@ -2315,19 +2321,20 @@ function broadcast(event) {
 }
 
 function startPolling() {
-  console.log("Daily Hub background polling disabled; tiles refresh on page load or manual refresh.");
-  return;
   const jobs = [
-    ["outlook", fetchOutlook, config.polling.outlookMs],
-    ["teams", fetchTeams, config.polling.teamsMs],
-    ["today", fetchTodaySummary, config.polling.todayMs],
-    ["people", fetchPeople, config.polling.peopleMs],
-    ["files", fetchRecentFiles, config.polling.filesMs],
-    ["skills", fetchSkills, config.polling.skillsMs]
+    ["outlook", fetchOutlook, config.polling.outlookMs, 5_000],
+    ["teams", fetchTeams, config.polling.teamsMs, 20_000],
+    ["today", fetchTodaySummary, config.polling.todayMs, 35_000],
+    ["files", fetchRecentFiles, config.polling.filesMs, 50_000],
+    ["people", fetchPeople, config.polling.peopleMs, 65_000],
+    ["skills", fetchSkills, config.polling.skillsMs, 80_000]
   ];
-  for (const [key, loader, interval] of jobs) {
-    refreshCache(key, loader);
-    state.timers.push(setInterval(() => refreshCache(key, loader), interval));
+  console.log("Daily Hub background polling enabled with staggered single-flight refreshes.");
+  for (const [key, loader, interval, initialDelay] of jobs) {
+    state.timers.push(setTimeout(() => {
+      refreshCache(key, loader);
+      state.timers.push(setInterval(() => refreshCache(key, loader), interval));
+    }, initialDelay));
   }
 }
 
