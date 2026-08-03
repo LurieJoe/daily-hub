@@ -752,37 +752,9 @@ function enforceEmailSuggestionPolicy(messages, suggestions) {
 }
 
 async function suggestEmailActions(messages) {
-  const feedback = await getEmailFeedback();
-  const compact = messages.slice(0, 25).map(message => ({
-    id: message.id,
-    from: message.from,
-    subject: message.subject,
-    preview: message.preview,
-    isMentioned: message.isMentioned,
-    isExternal: message.isExternal,
-    isCustomer: message.isCustomer,
-    isMeetingRequest: message.isMeetingRequest,
-    isMeetingCancellation: message.isMeetingCancellation,
-    meetingTime: message.meetingTimeText || message.startDateTime || null
-  }));
-  const prompt = [
-    "Recommend one action for each email.",
-    "Allowed actions: Delete, Action, Move, Read, Respond, Remove.",
-    "Policy: meeting requests are not regular email triage. For meeting requests use Respond. For meeting cancellations use Remove. Do not recommend Read/archive for meeting messages.",
-    "Policy: third-party marketing emails, vendor promotions, newsletters, webinars, conference/event promos, sponsored content, no-reply vendor announcements, and sales/demo outreach should be Delete unless the email clearly asks Joe personally for action.",
-    "Return only JSON: {\"suggestions\":{\"<id>\":{\"action\":\"Delete|Action|Move|Read|Respond|Remove\",\"confidence\":\"low|medium|high\",\"reason\":\"short reason\"}}}",
-    "Use the feedback examples to avoid repeating mistakes.",
-    JSON.stringify({ feedback: feedback.slice(0, 30), emails: compact }, null, 2)
-  ].join("\n\n");
-  try {
-    const stdout = await workiqAsk(prompt, { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
-    const parsed = extractJson(stdout);
-    return { suggestions: enforceEmailSuggestionPolicy(messages.slice(0, 25), parsed.suggestions || {}) };
-  } catch {
-    return {
-      suggestions: enforceEmailSuggestionPolicy(messages.slice(0, 25), {})
-    };
-  }
+  return {
+    suggestions: enforceEmailSuggestionPolicy(messages.slice(0, 25), {})
+  };
 }
 
 async function fetchMessage(id) {
@@ -2031,64 +2003,15 @@ async function fetchTodaySummary() {
 async function generateFocusRecommendations(focusSourceMeetings, meetingsToday, meetingsTomorrow, tasks = [], horizon = "today") {
   const focusBlocks = (focusSourceMeetings || []).filter(isFocusTime);
   if (!focusBlocks.length) return [];
-  const [outlook, teamsSignals, sharedLinks, recentFiles] = await Promise.all([
-    getFocusOutlookSignals().catch(() => []),
+  const [teamsSignals, sharedLinks] = await Promise.all([
     getFocusTeamsSignals().catch(() => []),
-    fetchSharedFileLinks().catch(() => []),
-    fetchRecentFiles().catch(() => [])
+    fetchSharedFileLinks().catch(() => [])
   ]);
-  const prompt = [
-    `You are helping Joe choose how to use ${horizon === "tomorrow" ? "tomorrow's" : "today's"} calendar Focus time.`,
-    "Recommend concrete high-impact focus work. Prioritize customer asks, @mentions, upcoming meetings, shared decks/videos/blogs/docs, unread action mail, and due tasks.",
-    "When recent Teams chats include shared links to videos, blogs, decks, docs, or Learn pages, recommend specific items worth watching or reading during focus time.",
-    "Return strict JSON only: {\"recommendations\":[{\"subject\":\"Focus time\",\"bullets\":[\"specific action\", \"specific action\", \"specific action\"]}]}",
-    horizon === "tomorrow"
-      ? "For tomorrow focus time, prioritize preparation for tomorrow's meetings and work that should be ready before tomorrow starts. Do not repeat today's focus recommendations unless still explicitly relevant."
-      : "For today's focus time, prioritize work that can be completed or advanced today. Do not recommend tomorrow-only preparation unless it is urgent.",
-    "Use 2-3 concise bullets per focus block. Do not say Joe must decide priorities; recommend them.",
-    JSON.stringify({
-      focusBlocks: focusBlocks.map(event => ({
-        subject: event.subject,
-        start: event.start,
-        end: event.end,
-        date: localDateFromEvent(event.start)
-      })),
-      meetingsToday: summarizeMeetingsForFocus(meetingsToday),
-      meetingsTomorrow: summarizeMeetingsForFocus(meetingsTomorrow),
-      outlook,
-      teamsSignals,
-      tasks: (tasks || []).filter(task => !task.completed).slice(0, 10),
-      sharedLinks: sharedLinks.slice(0, 25).map(link => ({
-        name: link.name,
-        url: link.webUrl,
-        source: link.source,
-        context: link.context,
-        type: link.type,
-        when: link.lastModifiedDateTime
-      })),
-      recentFiles: recentFiles.slice(0, 12).map(file => ({
-        name: file.name,
-        source: file.source,
-        type: file.type,
-        when: file.lastModifiedDateTime
-      }))
-    }, null, 2).slice(0, 18_000)
-  ].join("\n\n");
-  try {
-    const stdout = await workiqAsk(prompt, { timeout: 120_000, maxBuffer: 3 * 1024 * 1024 });
-    const parsed = extractJson(stdout);
-    return (parsed.recommendations || []).map((item, index) => ({
-      meetingId: focusBlocks[index]?.id || `focus-${index}`,
-      subject: item.subject || focusBlocks[index]?.subject || "Focus time",
-      bullets: (item.bullets || []).filter(Boolean).slice(0, 3)
-    })).filter(item => item.bullets.length);
-  } catch {
-    return focusBlocks.slice(0, 2).map((focus, index) => ({
-      meetingId: focus.id || `focus-${index}`,
-      subject: focus.subject || "Focus time",
-      bullets: fallbackFocusBullets(horizon === "tomorrow" ? meetingsTomorrow : meetingsToday, tasks, horizon, teamsSignals, sharedLinks)
-    }));
-  }
+  return focusBlocks.slice(0, 2).map((focus, index) => ({
+    meetingId: focus.id || `focus-${index}`,
+    subject: focus.subject || "Focus time",
+    bullets: fallbackFocusBullets(horizon === "tomorrow" ? meetingsTomorrow : meetingsToday, tasks, horizon, teamsSignals, sharedLinks)
+  }));
 }
 
 function isFocusTime(meeting) {
@@ -2208,37 +2131,10 @@ async function generateTomorrowPrep(meetings, focusRecommendations = []) {
     !isFocusTime(meeting) &&
     !/\b(oof|out of office|pto|vacation|holiday)\b/i.test(meeting.subject || "")
   ).slice(0, 6);
-  const prep = await Promise.all(candidates.map(async meeting => {
-    const prompt = [
-      "Create 2-3 concise prep bullets for this meeting.",
-      "Focus on what Joe should review, decide, ask, or be ready to discuss.",
-      "Return only bullet lines, no intro.",
-      JSON.stringify({
-        subject: meeting.subject,
-        organizer: meeting.organizer,
-        location: meeting.location,
-        start: meeting.start
-      }, null, 2)
-    ].join("\n\n");
-    try {
-      const stdout = await workiqAsk(prompt, { timeout: 90_000, maxBuffer: 2 * 1024 * 1024 });
-      const bullets = cleanAiText(stdout)
-        .split(/\r?\n/)
-        .map(line => line.replace(/^[-*•]\s*/, "").trim())
-        .filter(Boolean)
-        .slice(0, 3);
-      return { meetingId: meeting.id, subject: meeting.subject, bullets };
-    } catch {
-      return {
-        meetingId: meeting.id,
-        subject: meeting.subject,
-        bullets: [
-          "Review the invite and any related recent messages.",
-          "Identify the decision, ask, or follow-up you want to drive.",
-          "Prepare any customer or project updates you may need."
-        ]
-      };
-    }
+  const prep = candidates.map(meeting => ({
+    meetingId: meeting.id,
+    subject: meeting.subject,
+    bullets: meetingPrepBullets(meeting)
   }));
   if (focusRecommendations.length) {
     prep.unshift({
@@ -2248,6 +2144,16 @@ async function generateTomorrowPrep(meetings, focusRecommendations = []) {
     });
   }
   return prep;
+}
+
+function meetingPrepBullets(meeting) {
+  const subject = String(meeting.subject || "this meeting");
+  const bullets = [
+    `Review the invite and any recent messages related to "${subject}".`,
+    meeting.organizer ? `Be ready with questions or decisions for ${meeting.organizer}.` : "Identify the decision, ask, or follow-up you want to drive.",
+    meeting.hasConflict ? "Resolve the calendar conflict or decide which meeting to prioritize." : "Prepare any customer, project, or status updates you may need."
+  ];
+  return bullets.slice(0, 3);
 }
 
 async function saveShortcuts(rows) {
