@@ -633,7 +633,7 @@ async function loadFiles() {
           <span class="time">${timeAgo(file.lastModifiedDateTime)}</span>
         </div>
         <div class="item-subtitle">${escapeHtml(file.source || file.type || "")}${file.context ? ` · ${escapeHtml(file.context)}` : ""}</div>
-        <div class="item-actions" onclick="event.preventDefault();event.stopPropagation();">
+        <div class="item-actions">
           <button class="small ghost icon-action" data-file-pref="${escapeHtml(file.key)}" data-file-action="${file.pinned ? "unpin" : "pin"}" title="${file.pinned ? "Unpin" : "Pin"}">📌</button>
           <button class="small ghost icon-action" data-file-pref="${escapeHtml(file.key)}" data-file-action="hide" title="Hide">×</button>
         </div>
@@ -2158,10 +2158,18 @@ function bindEvents() {
     if (skillRemove) removeSkillTile(skillRemove);
 
     const filePref = event.target.closest("[data-file-pref]");
-    if (filePref) updateFilePref(filePref.dataset.filePref, filePref.dataset.fileAction);
+    if (filePref) {
+      event.preventDefault();
+      event.stopPropagation();
+      updateFilePref(filePref.dataset.filePref, filePref.dataset.fileAction);
+    }
 
     const restoreFile = event.target.closest("[data-restore-file]")?.dataset.restoreFile;
-    if (restoreFile) updateFilePref(restoreFile, "restoreHidden").then(showHiddenFiles);
+    if (restoreFile) {
+      event.preventDefault();
+      event.stopPropagation();
+      updateFilePref(restoreFile, "restoreHidden").then(showHiddenFiles);
+    }
 
     const shortcutOpen = event.target.closest("[data-shortcut-open]")?.dataset.shortcutOpen;
     if (shortcutOpen) openShortcut(shortcutOpen);
