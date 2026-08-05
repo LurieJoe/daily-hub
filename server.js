@@ -1158,6 +1158,7 @@ function bodyText(value) {
 let agencyInitialized = false;
 let agencyRpcId = 0;
 let agencyRecycling = null;
+let currentUserGraphId = "";
 
 async function agencyCall(name, argumentsObject = {}, timeoutMs = 30_000, retry = true) {
   try {
@@ -1466,23 +1467,47 @@ async function aiComposeChannelReply(context, instruction = "") {
 }
 
 async function createOneOnOneChat(email) {
+  const meId = await currentGraphUserId();
+  const recipientId = await resolveGraphUserId(email);
   const body = {
     chatType: "oneOnOne",
     members: [
       {
         "@odata.type": "#microsoft.graph.aadUserConversationMember",
         roles: ["owner"],
-        "user@odata.bind": "https://graph.microsoft.com/v1.0/me"
+        "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${meId}')`
       },
       {
         "@odata.type": "#microsoft.graph.aadUserConversationMember",
         roles: ["owner"],
-        "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${String(email).replaceAll("'", "''")}')`
+        "user@odata.bind": `https://graph.microsoft.com/v1.0/users('${recipientId}')`
       }
     ]
   };
   const data = await workiqJson(["create", "--url", "/chats", "--body", JSON.stringify(body)]);
   return data.id;
+}
+
+async function resolveGraphUserId(value) {
+  const target = String(value || "").trim();
+  if (!target) throw new Error("Recipient is required");
+  const escaped = target.replaceAll("'", "''");
+  const result = await workiqJson([
+    "fetch",
+    "--urls",
+    `/users?$filter=mail eq '${escaped}' or userPrincipalName eq '${escaped}'&$select=id,displayName,mail,userPrincipalName&$top=5`
+  ], { timeout: 30_000 });
+  const user = (result.value || [])[0];
+  if (!user?.id) throw new Error(`Could not resolve Teams user: ${target}`);
+  return user.id;
+}
+
+async function currentGraphUserId() {
+  if (currentUserGraphId) return currentUserGraphId;
+  const me = await workiqJson(["fetch", "--urls", "/me"], { timeout: 30_000 });
+  currentUserGraphId = me.id || me.userPrincipalName || me.mail;
+  if (!currentUserGraphId) throw new Error("Could not resolve current user for Teams chat creation");
+  return currentUserGraphId;
 }
 
 async function sendTeamsDirect(email, content) {
