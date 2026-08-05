@@ -1155,11 +1155,12 @@ let agencyInitialized = false;
 let agencyRpcId = 0;
 let agencyRecycling = null;
 
-async function agencyCall(name, argumentsObject = {}, timeoutMs = 30_000) {
+async function agencyCall(name, argumentsObject = {}, timeoutMs = 30_000, retry = true) {
   try {
     await ensureAgencyInitialized();
     return parseAgencyToolResponse(await agencyRpc("tools/call", { name, arguments: argumentsObject }, timeoutMs));
   } catch (error) {
+    if (!retry) throw error;
     console.warn(`[teams] agency call ${name} failed, recycling proxy: ${error.message}`);
     await recycleAgencyProxy();
     await ensureAgencyInitialized();
@@ -1407,43 +1408,16 @@ async function fetchChannelThread(teamId, channelId, messageId) {
 }
 
 async function sendTeamsMessage(chatId, content) {
-  try {
-    await workiqJson([
-      "create",
-      "--url",
-      `/chats/${graphId(chatId)}/messages`,
-      "--body",
-      JSON.stringify({ body: teamsGraphBody(content) })
-    ], { timeout: 20_000 });
-    return { ok: true, transport: "graph" };
-  } catch (graphError) {
-    await agencyCall("SendMessageToChat", { chatId, content }, 8_000);
-    return { ok: true, transport: "agency", graphError: graphError.message };
-  }
+  await agencyCall("SendMessageToChat", { chatId, content }, 20_000, false);
+  return { ok: true, transport: "agency" };
 }
 
 async function replyToChannelMessage({ teamId, channelId, messageId, content }) {
   if (!teamId || !channelId || !messageId) {
     throw new Error("Missing channel reply target. Reopen the channel thread and try again.");
   }
-  try {
-    await workiqJson([
-      "create",
-      "--url",
-      `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}/replies`,
-      "--body",
-      JSON.stringify({ body: teamsGraphBody(content) })
-    ], { timeout: 20_000 });
-    return { ok: true, transport: "graph" };
-  } catch (graphError) {
-    await agencyCall("ReplyToChannelMessage", { teamId, channelId, messageId, content }, 8_000);
-    return { ok: true, transport: "agency", graphError: graphError.message };
-  }
-}
-
-function teamsGraphBody(content = "") {
-  const html = escapeHtmlServer(String(content || "")).replace(/\r?\n/g, "<br>");
-  return { contentType: "html", content: html };
+  await agencyCall("ReplyToChannelMessage", { teamId, channelId, messageId, content }, 20_000, false);
+  return { ok: true, transport: "agency" };
 }
 
 async function aiComposeChannelReply(context, instruction = "") {
