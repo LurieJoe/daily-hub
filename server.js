@@ -788,6 +788,15 @@ function stripHtmlServer(value = "") {
     .trim();
 }
 
+function escapeHtmlServer(value = "") {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
 function parseMeetingTimeFromBody(body) {
   const text = stripHtmlServer(body);
   const when = text.match(/When:\s*([A-Za-z]+,\s+[A-Za-z]+\s+\d{1,2},\s+\d{4}\s+\d{1,2}:\d{2}\s*[AP]M\s*-\s*\d{1,2}:\d{2}\s*[AP]M(?:\s*\([^)]+\)\s*[^.]+)?)/i);
@@ -1404,11 +1413,11 @@ async function sendTeamsMessage(chatId, content) {
       "--url",
       `/chats/${graphId(chatId)}/messages`,
       "--body",
-      JSON.stringify({ body: { contentType: "text", content } })
-    ], { timeout: 45_000 });
+      JSON.stringify({ body: teamsGraphBody(content) })
+    ], { timeout: 20_000 });
     return { ok: true, transport: "graph" };
   } catch (graphError) {
-    await agencyCall("SendMessageToChat", { chatId, content }, 10_000);
+    await agencyCall("SendMessageToChat", { chatId, content }, 8_000);
     return { ok: true, transport: "agency", graphError: graphError.message };
   }
 }
@@ -1423,13 +1432,18 @@ async function replyToChannelMessage({ teamId, channelId, messageId, content }) 
       "--url",
       `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}/replies`,
       "--body",
-      JSON.stringify({ body: { contentType: "text", content } })
-    ], { timeout: 45_000 });
+      JSON.stringify({ body: teamsGraphBody(content) })
+    ], { timeout: 20_000 });
     return { ok: true, transport: "graph" };
   } catch (graphError) {
-    await agencyCall("ReplyToChannelMessage", { teamId, channelId, messageId, content }, 10_000);
+    await agencyCall("ReplyToChannelMessage", { teamId, channelId, messageId, content }, 8_000);
     return { ok: true, transport: "agency", graphError: graphError.message };
   }
+}
+
+function teamsGraphBody(content = "") {
+  const html = escapeHtmlServer(String(content || "")).replace(/\r?\n/g, "<br>");
+  return { contentType: "html", content: html };
 }
 
 async function aiComposeChannelReply(context, instruction = "") {
