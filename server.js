@@ -1146,15 +1146,15 @@ let agencyInitialized = false;
 let agencyRpcId = 0;
 let agencyRecycling = null;
 
-async function agencyCall(name, argumentsObject = {}) {
+async function agencyCall(name, argumentsObject = {}, timeoutMs = 30_000) {
   try {
     await ensureAgencyInitialized();
-    return parseAgencyToolResponse(await agencyRpc("tools/call", { name, arguments: argumentsObject }));
+    return parseAgencyToolResponse(await agencyRpc("tools/call", { name, arguments: argumentsObject }, timeoutMs));
   } catch (error) {
     console.warn(`[teams] agency call ${name} failed, recycling proxy: ${error.message}`);
     await recycleAgencyProxy();
     await ensureAgencyInitialized();
-    return parseAgencyToolResponse(await agencyRpc("tools/call", { name, arguments: argumentsObject }));
+    return parseAgencyToolResponse(await agencyRpc("tools/call", { name, arguments: argumentsObject }, timeoutMs));
   }
 }
 
@@ -1398,16 +1398,38 @@ async function fetchChannelThread(teamId, channelId, messageId) {
 }
 
 async function sendTeamsMessage(chatId, content) {
-  await agencyCall("SendMessageToChat", { chatId, content });
-  return { ok: true };
+  try {
+    await workiqJson([
+      "create",
+      "--url",
+      `/chats/${graphId(chatId)}/messages`,
+      "--body",
+      JSON.stringify({ body: { contentType: "text", content } })
+    ], { timeout: 45_000 });
+    return { ok: true, transport: "graph" };
+  } catch (graphError) {
+    await agencyCall("SendMessageToChat", { chatId, content }, 10_000);
+    return { ok: true, transport: "agency", graphError: graphError.message };
+  }
 }
 
 async function replyToChannelMessage({ teamId, channelId, messageId, content }) {
   if (!teamId || !channelId || !messageId) {
     throw new Error("Missing channel reply target. Reopen the channel thread and try again.");
   }
-  await agencyCall("ReplyToChannelMessage", { teamId, channelId, messageId, content });
-  return { ok: true };
+  try {
+    await workiqJson([
+      "create",
+      "--url",
+      `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}/replies`,
+      "--body",
+      JSON.stringify({ body: { contentType: "text", content } })
+    ], { timeout: 45_000 });
+    return { ok: true, transport: "graph" };
+  } catch (graphError) {
+    await agencyCall("ReplyToChannelMessage", { teamId, channelId, messageId, content }, 10_000);
+    return { ok: true, transport: "agency", graphError: graphError.message };
+  }
 }
 
 async function aiComposeChannelReply(context, instruction = "") {
@@ -1446,19 +1468,7 @@ async function createOneOnOneChat(email) {
 
 async function sendTeamsDirect(email, content) {
   const chatId = await createOneOnOneChat(email);
-  try {
-    await workiqJson([
-      "do-action",
-      "--url",
-      `/chats/${graphId(chatId)}/messages`,
-      "--body",
-      JSON.stringify({ body: { contentType: "text", content } })
-    ], { timeout: 45_000 });
-    return { ok: true, chatId, transport: "graph" };
-  } catch {
-    await sendTeamsMessage(chatId, content);
-    return { ok: true, chatId, transport: "agency" };
-  }
+  return { ...(await sendTeamsMessage(chatId, content)), chatId };
 }
 
 async function fetchRecentFiles() {
