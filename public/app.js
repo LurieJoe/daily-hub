@@ -167,13 +167,25 @@ function renderThemeMenu() {
 }
 
 async function api(path, options = {}) {
-  const response = await fetch(path, {
-    ...options,
-    headers: {
-      "content-type": "application/json",
-      ...(options.headers || {})
-    }
-  });
+  const { timeoutMs, ...fetchOptions } = options;
+  const controller = timeoutMs ? new AbortController() : null;
+  const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let response;
+  try {
+    response = await fetch(path, {
+      ...fetchOptions,
+      signal: controller?.signal,
+      headers: {
+        "content-type": "application/json",
+        ...(options.headers || {})
+      }
+    });
+  } catch (error) {
+    if (error.name === "AbortError") throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`);
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
   return data;
@@ -609,7 +621,8 @@ async function sendInlineTeamsReply() {
   try {
     await api(`/api/teams/chats/${encodeURIComponent(state.activeChatId)}/send`, {
       method: "POST",
-      body: JSON.stringify({ content: formatTeamsOutbound(content) })
+      body: JSON.stringify({ content: formatTeamsOutbound(content) }),
+      timeoutMs: 30_000
     });
     $("#teams-inline-body").value = "";
     $("#teams-inline-instruction").value = "";
@@ -1381,10 +1394,14 @@ async function sendDirectChat() {
   const content = $("#chat-body").value.trim();
   if (!email || !content) return toast("Add a recipient and message.");
   $("#chat-status").textContent = "Sending...";
-  await api("/api/teams/direct-send", { method: "POST", body: JSON.stringify({ email, content: formatTeamsOutbound(content) }) });
-  $("#chat-dialog").close();
-  toast("Teams message sent.");
-  loadTeams();
+  try {
+    await api("/api/teams/direct-send", { method: "POST", body: JSON.stringify({ email, content: formatTeamsOutbound(content) }), timeoutMs: 30_000 });
+    $("#chat-dialog").close();
+    toast("Teams message sent.");
+    loadTeams();
+  } catch (error) {
+    $("#chat-status").textContent = `Send failed: ${error.message}`;
+  }
 }
 
 async function quickComposeTeams() {

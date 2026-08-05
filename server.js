@@ -280,10 +280,10 @@ function isWorkIqEulaMessage(value = "") {
 
 function workiqRaw(args, options = {}) {
   return new Promise((resolve, reject) => {
-    const directArgs = fs.existsSync(WORKIQ_RUNNER) && fs.existsSync(WORKIQ_NODE) && fs.existsSync(WORKIQ_WRAPPER) && fs.existsSync(WORKIQ_EXE)
-      ? [WORKIQ_NODE, WORKIQ_WRAPPER, WORKIQ_EXE, ...args]
+    const directArgs = fs.existsSync(WORKIQ_EXE)
+      ? args
       : null;
-    const command = directArgs ? WORKIQ_RUNNER : process.env.COMSPEC || "cmd.exe";
+    const command = directArgs ? WORKIQ_EXE : process.env.COMSPEC || "cmd.exe";
     const commandArgs = directArgs || ["/d", "/c", `call ${WORKIQ} ${args.map(cmdQuote).join(" ")}`];
     execFile(command, commandArgs, {
       windowsHide: true,
@@ -294,6 +294,10 @@ function workiqRaw(args, options = {}) {
       if (error) {
         const detail = output || error.message;
         reject(new Error(detail));
+        return;
+      }
+      if (!stdout && stderr) {
+        reject(new Error(stderr.trim()));
         return;
       }
       if (isWorkIqEulaMessage(output)) {
@@ -1408,16 +1412,43 @@ async function fetchChannelThread(teamId, channelId, messageId) {
 }
 
 async function sendTeamsMessage(chatId, content) {
-  await agencyCall("SendMessageToChat", { chatId, content }, 20_000, false);
-  return { ok: true, transport: "agency" };
+  try {
+    await workiqJson([
+      "create",
+      "--url",
+      `/chats/${graphId(chatId)}/messages`,
+      "--body",
+      JSON.stringify({ body: teamsGraphBody(content) })
+    ], { timeout: 20_000 });
+    return { ok: true, transport: "graph" };
+  } catch (graphError) {
+    await agencyCall("SendMessageToChat", { chatId, content }, 10_000, false);
+    return { ok: true, transport: "agency", graphError: graphError.message };
+  }
 }
 
 async function replyToChannelMessage({ teamId, channelId, messageId, content }) {
   if (!teamId || !channelId || !messageId) {
     throw new Error("Missing channel reply target. Reopen the channel thread and try again.");
   }
-  await agencyCall("ReplyToChannelMessage", { teamId, channelId, messageId, content }, 20_000, false);
-  return { ok: true, transport: "agency" };
+  try {
+    await workiqJson([
+      "create",
+      "--url",
+      `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}/replies`,
+      "--body",
+      JSON.stringify({ body: teamsGraphBody(content) })
+    ], { timeout: 20_000 });
+    return { ok: true, transport: "graph" };
+  } catch (graphError) {
+    await agencyCall("ReplyToChannelMessage", { teamId, channelId, messageId, content }, 10_000, false);
+    return { ok: true, transport: "agency", graphError: graphError.message };
+  }
+}
+
+function teamsGraphBody(content = "") {
+  const html = escapeHtmlServer(String(content || "")).replace(/\r?\n/g, "<br>");
+  return { contentType: "html", content: html };
 }
 
 async function aiComposeChannelReply(context, instruction = "") {
@@ -2318,6 +2349,14 @@ function broadcast(event) {
   for (const res of state.clients) res.write(payload);
 }
 
+function withTimeout(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message || `Timed out after ${Math.round(ms / 1000)}s`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 function startPolling() {
   const jobs = [
     ["outlook", fetchOutlook, config.polling.outlookMs, 5_000],
@@ -2577,7 +2616,7 @@ async function routeApi(req, res, url) {
     const action = chatMatch[2];
     if (req.method === "GET" && action === "messages") return sendJson(res, 200, { data: await fetchTeamsMessages(chatId) });
     const body = await readBody(req);
-    if (req.method === "POST" && action === "send") return sendJson(res, 200, await sendTeamsMessage(chatId, body.content || ""));
+    if (req.method === "POST" && action === "send") return sendJson(res, 200, await withTimeout(sendTeamsMessage(chatId, body.content || ""), 30_000, "Teams send timed out after 30s"));
     if (req.method === "POST" && action === "compose") {
       const messages = await fetchTeamsMessages(chatId);
       return sendJson(res, 200, await aiCompose("teams", messages.slice(-8), body.instruction || ""));
@@ -2586,13 +2625,13 @@ async function routeApi(req, res, url) {
 
     if (req.method === "POST" && url.pathname === "/api/teams/direct-send") {
       const body = await readBody(req);
-      sendJson(res, 200, await sendTeamsDirect(body.email, body.content || ""));
+      sendJson(res, 200, await withTimeout(sendTeamsDirect(body.email, body.content || ""), 30_000, "Teams direct send timed out after 30s"));
       return;
     }
 
     if (req.method === "POST" && url.pathname === "/api/teams/channel-reply") {
       const body = await readBody(req);
-      sendJson(res, 200, await replyToChannelMessage(body));
+      sendJson(res, 200, await withTimeout(replyToChannelMessage(body), 30_000, "Teams channel reply timed out after 30s"));
       return;
     }
 
