@@ -38,7 +38,7 @@ const WORKIQ_NODE = "C:\\Program Files (x86)\\Microsoft Scout\\resources\\node\\
 const WORKIQ_WRAPPER = path.join(os.homedir(), ".scout", "bin", "workiq-wrapper.cjs");
 const WORKIQ_EXE = "C:\\Program Files (x86)\\Microsoft Scout\\resources\\app.asar.unpacked\\node_modules\\@microsoft\\workiq\\bin\\win-arm64\\workiq.exe";
 const DEFAULT_CONFIG = {
-  host: "127.0.0.1",
+  host: "localhost",
   port: 5050,
   polling: {
     outlookMs: 60_000,
