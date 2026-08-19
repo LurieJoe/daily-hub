@@ -14,14 +14,14 @@
   <title>Daily Hub</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <script>
-    window.DAILY_HUB_VERSION = "20260819-1044";
+    window.DAILY_HUB_VERSION = "20260819-1317";
     try {
       const key = "daily-hub-loaded-version";
       localStorage.setItem(key, window.DAILY_HUB_VERSION);
       if (location.search.startsWith("?v=")) history.replaceState(null, "", location.pathname);
     } catch {}
   </script>
-  <link rel="stylesheet" href="/styles.css?v=20260819-1044">
+  <link rel="stylesheet" href="/styles.css?v=20260819-1317">
 </head>
 <body>
   <header class="app-header">
@@ -475,7 +475,7 @@
       <label class="label" for="chat-to">To</label>
       <input id="chat-to" class="input" placeholder="person@example.com">
       <label class="label" for="chat-body">Message</label>
-      <textarea id="chat-body" class="textarea" rows="7" placeholder="Write your Teams message..."></textarea>
+      <textarea id="chat-body" class="textarea" rows="7" placeholder="Write your Teams message... use @{Name} to @mention"></textarea>
       <div class="reply-actions">
         <button type="button" class="ghost" id="chat-rewrite">Rewrite with AI</button>
         <span id="chat-status" class="muted"></span>
@@ -488,6 +488,6 @@
   </dialog>
 
   <div id="toast" class="toast"></div>
-  <script src="/app.js?v=20260819-1044"></script>
+  <script src="/app.js?v=20260819-1317"></script>
 </body>
 </html>

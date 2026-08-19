@@ -602,7 +602,7 @@ function renderInlineTeamsComposer(chat) {
         <button type="button" class="ghost" id="teams-inline-compose">AI Compose</button>
         <span id="teams-inline-status" class="muted"></span>
       </div>
-      <textarea id="teams-inline-body" class="textarea" rows="4" placeholder="Write a reply..."></textarea>
+      <textarea id="teams-inline-body" class="textarea" rows="4" placeholder="Write a reply... use @{Name} to @mention"></textarea>
       <div class="item-actions visible-actions">
         <button type="button" class="primary small" id="teams-inline-send">Send reply</button>
         <button type="button" class="ghost small" id="teams-inline-clear">Clear</button>

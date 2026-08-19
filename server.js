@@ -1474,16 +1474,18 @@ async function fetchChannelThread(teamId, channelId, messageId) {
 }
 
 async function sendTeamsMessage(chatId, content) {
+  const payload = await teamsGraphMessagePayload(content);
   try {
     await workiqJson([
       "create",
       "--url",
       `/chats/${graphId(chatId)}/messages`,
       "--body",
-      JSON.stringify({ body: teamsGraphBody(content) })
+      JSON.stringify(payload)
     ], { timeout: 20_000 });
     return { ok: true, transport: "graph" };
   } catch (graphError) {
+    if (payload.mentions?.length) throw graphError;
     await agencyCall("SendMessageToChat", { chatId, content }, 10_000, false);
     return { ok: true, transport: "agency", graphError: graphError.message };
   }
@@ -1493,24 +1495,62 @@ async function replyToChannelMessage({ teamId, channelId, messageId, content }) 
   if (!teamId || !channelId || !messageId) {
     throw new Error("Missing channel reply target. Reopen the channel thread and try again.");
   }
+  const payload = await teamsGraphMessagePayload(content, { teamId });
   try {
     await workiqJson([
       "create",
       "--url",
       `/teams/${graphId(teamId)}/channels/${graphId(channelId)}/messages/${graphId(messageId)}/replies`,
       "--body",
-      JSON.stringify({ body: teamsGraphBody(content) })
+      JSON.stringify(payload)
     ], { timeout: 20_000 });
     return { ok: true, transport: "graph" };
   } catch (graphError) {
+    if (payload.mentions?.length) throw graphError;
     await agencyCall("ReplyToChannelMessage", { teamId, channelId, messageId, content }, 10_000, false);
     return { ok: true, transport: "agency", graphError: graphError.message };
   }
 }
 
-function teamsGraphBody(content = "") {
-  const html = escapeHtmlServer(String(content || "")).replace(/\r?\n/g, "<br>");
-  return { contentType: "html", content: html };
+async function teamsGraphMessagePayload(content = "", options = {}) {
+  const { html, mentions } = await renderTeamsMentions(String(content || ""), options);
+  return {
+    body: { contentType: "html", content: html.replace(/\r?\n/g, "<br>") },
+    ...(mentions.length ? { mentions } : {})
+  };
+}
+
+async function renderTeamsMentions(content, { teamId } = {}) {
+  const mentions = [];
+  let html = "";
+  let cursor = 0;
+  const mentionPattern = /@\{([^}]+)\}|(^|[\s([{])@([A-Za-z][A-Za-z0-9.'-]*(?:\s+[A-Za-z][A-Za-z0-9.'-]*){0,2})/g;
+  for (const match of content.matchAll(mentionPattern)) {
+    const raw = match[0];
+    const leading = match[2] || "";
+    const name = (match[1] || match[3] || "").trim().replace(/[),.;:!?]+$/, "");
+    if (!name) continue;
+    const mentionStart = match.index + leading.length;
+    html += escapeHtmlServer(content.slice(cursor, mentionStart));
+    const user = await resolveGraphUser(name);
+    if (teamId) await ensureTeamMember(teamId, user);
+    const id = mentions.length;
+    html += `<at id="${id}">${escapeHtmlServer(user.displayName)}</at>`;
+    mentions.push({
+      id,
+      mentionText: user.displayName,
+      mentioned: {
+        user: {
+          id: user.id,
+          displayName: user.displayName,
+          userIdentityType: "aadUser"
+        }
+      }
+    });
+    cursor = mentionStart + raw.slice(leading.length).length;
+  }
+  html += escapeHtmlServer(content.slice(cursor));
+  return { html, mentions };
 }
 
 async function aiComposeChannelReply(context, instruction = "") {
@@ -1550,17 +1590,40 @@ async function createOneOnOneChat(email) {
 }
 
 async function resolveGraphUserId(value) {
+  return (await resolveGraphUser(value)).id;
+}
+
+async function resolveGraphUser(value) {
   const target = String(value || "").trim();
   if (!target) throw new Error("Recipient is required");
   const escaped = target.replaceAll("'", "''");
+  const isAddress = /@/.test(target);
+  const url = isAddress
+    ? `/users?$filter=mail eq '${escaped}' or userPrincipalName eq '${escaped}'&$select=id,displayName,mail,userPrincipalName&$top=5`
+    : `/users?$filter=startswith(displayName,'${escaped}') or startswith(givenName,'${escaped}') or startswith(surname,'${escaped}')&$select=id,displayName,mail,userPrincipalName&$top=5`;
+  const result = await workiqJson(["fetch", "--urls", url], { timeout: 30_000 });
+  const user = (result.value || [])[0];
+  if (!user?.id) throw new Error(`Could not resolve Teams user: ${target}`);
+  return {
+    id: user.id,
+    displayName: user.displayName || user.mail || user.userPrincipalName || target,
+    mail: user.mail || "",
+    userPrincipalName: user.userPrincipalName || ""
+  };
+}
+
+async function ensureTeamMember(teamId, user) {
   const result = await workiqJson([
     "fetch",
     "--urls",
-    `/users?$filter=mail eq '${escaped}' or userPrincipalName eq '${escaped}'&$select=id,displayName,mail,userPrincipalName&$top=5`
+    `/teams/${graphId(teamId)}/members?$top=999`
   ], { timeout: 30_000 });
-  const user = (result.value || [])[0];
-  if (!user?.id) throw new Error(`Could not resolve Teams user: ${target}`);
-  return user.id;
+  const found = (result.value || []).some(member =>
+    member.userId === user.id ||
+    member.email?.toLowerCase() === user.mail?.toLowerCase() ||
+    member.displayName?.toLowerCase() === user.displayName?.toLowerCase()
+  );
+  if (!found) throw new Error(`${user.displayName} is not a member of this Team, so they cannot be @mentioned in this channel.`);
 }
 
 async function currentGraphUserId() {
