@@ -700,6 +700,12 @@ async function rememberMovedMessage(id, destinationPath = "") {
 }
 
 function fallbackEmailSuggestion(message) {
+  if (isIcmEmail(message)) {
+    return { action: "Delete", confidence: "high", reason: "Looks like an IcM/LSI incident notification that can be deleted." };
+  }
+  if (isInternalDlEmail(message)) {
+    return { action: "Delete", confidence: "high", reason: "Looks like an internal DL notification that can be deleted." };
+  }
   if (message.isMentioned) {
     const customerSuffix = message.isCustomer ? " After responding, move it to the customer folder." : "";
     return { action: "Action", confidence: "high", reason: `You were @mentioned, so this likely needs your attention.${customerSuffix}` };
@@ -744,10 +750,64 @@ function isMarketingEmail(message) {
     && /learn|meet|join|register|discover|protect|secure|announce|update|guide|event|webinar|demo|offer/.test(text);
 }
 
-function enforceEmailSuggestionPolicy(messages, suggestions) {
+function isIcmEmail(message) {
+  const text = emailSignalText(message);
+  return /\b(LSI|IcM)\s*\[\d+\]|\bSev(?:erity)?\s*\d\b|TrackingID#\d+|\[\]\s*Sev\s*\d|ACTIVE\s*\|\s*(PROD|None)\s*\|\s*Intune/i.test(text);
+}
+
+function isInternalDlEmail(message) {
+  const text = emailSignalText(message);
+  const sender = String(message.from?.address || "").toLowerCase();
+  if (!sender.endsWith("@microsoft.com") && !sender.endsWith("@service.microsoft.com")) return false;
+  return /shiproom|viva engage|monthly newsletter|internal (dl|community)|\bDL\b|notifications|distribution list|intuneengfte|IntuneSRNotf/i.test(text);
+}
+
+function actionFromFeedbackReason(reason = "") {
+  const text = String(reason || "").toLowerCase();
+  if (/delete|deleted|can be deleted|remove/.test(text)) return "Delete";
+  if (/move|file/.test(text)) return "Move";
+  if (/reply|respond|action|required/.test(text)) return "Action";
+  if (/read/.test(text)) return "Read";
+  return "";
+}
+
+function learnedEmailSuggestion(message, feedback = []) {
+  const subject = String(message.subject || "").toLowerCase();
+  for (const item of feedback) {
+    const action = actionFromFeedbackReason(item.reason);
+    if (!action) continue;
+    const reason = String(item.reason || "");
+    const feedbackSubject = String(item.subject || "").toLowerCase();
+    if (/icm|lsi/.test(reason.toLowerCase()) && isIcmEmail(message)) {
+      return { action, confidence: "high", reason: `Learned from your corrections: ${reason}` };
+    }
+    if (/internal\s+(dl|community)|distribution list|shiproom|viva|newsletter/.test(reason.toLowerCase()) && isInternalDlEmail(message)) {
+      return { action, confidence: "high", reason: `Learned from your corrections: ${reason}` };
+    }
+    if (/marketing|newsletter/.test(reason.toLowerCase()) && isMarketingEmail(message)) {
+      return { action, confidence: "high", reason: `Learned from your corrections: ${reason}` };
+    }
+    if (feedbackSubject && sharedSubjectTokens(subject, feedbackSubject) >= 3) {
+      return { action, confidence: "medium", reason: `Learned from similar correction: ${reason}` };
+    }
+  }
+  return null;
+}
+
+function sharedSubjectTokens(a = "", b = "") {
+  const stop = new Set(["re", "fw", "fwd", "the", "and", "for", "with", "from", "this", "that", "email"]);
+  const tokensA = new Set(String(a).toLowerCase().match(/[a-z0-9]{3,}/g)?.filter(token => !stop.has(token)) || []);
+  const tokensB = new Set(String(b).toLowerCase().match(/[a-z0-9]{3,}/g)?.filter(token => !stop.has(token)) || []);
+  return [...tokensA].filter(token => tokensB.has(token)).length;
+}
+
+function enforceEmailSuggestionPolicy(messages, suggestions, feedback = []) {
   const next = { ...(suggestions || {}) };
   for (const message of messages) {
-    if (message.isMentioned || message.isMeetingRequest || message.isMeetingCancellation || isMarketingEmail(message)) {
+    const learned = learnedEmailSuggestion(message, feedback);
+    if (learned) {
+      next[message.id] = learned;
+    } else if (message.isMentioned || message.isMeetingRequest || message.isMeetingCancellation || isMarketingEmail(message) || isIcmEmail(message) || isInternalDlEmail(message)) {
       next[message.id] = fallbackEmailSuggestion(message);
     } else if (!next[message.id]) {
       next[message.id] = fallbackEmailSuggestion(message);
@@ -757,8 +817,9 @@ function enforceEmailSuggestionPolicy(messages, suggestions) {
 }
 
 async function suggestEmailActions(messages) {
+  const feedback = await getEmailFeedback();
   return {
-    suggestions: enforceEmailSuggestionPolicy(messages.slice(0, 25), {})
+    suggestions: enforceEmailSuggestionPolicy(messages.slice(0, 25), {}, feedback.slice(0, 80))
   };
 }
 

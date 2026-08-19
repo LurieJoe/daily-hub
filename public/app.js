@@ -359,6 +359,12 @@ function suggestionApplyTitle(action) {
 }
 
 function fallbackEmailSuggestion(message) {
+  if (isIcmEmail(message)) {
+    return { action: "Delete", confidence: "high", reason: "Looks like an IcM/LSI incident notification that can be deleted." };
+  }
+  if (isInternalDlEmail(message)) {
+    return { action: "Delete", confidence: "high", reason: "Looks like an internal DL notification that can be deleted." };
+  }
   if (message.isMentioned) {
     const customerSuffix = message.isCustomer ? " After responding, move it to the customer folder." : "";
     return { action: "Action", confidence: "high", reason: `You were @mentioned, so this likely needs your attention.${customerSuffix}` };
@@ -411,6 +417,18 @@ function isMarketingEmail(message) {
     && /learn|meet|join|register|discover|protect|secure|announce|update|guide|event|webinar|demo|offer/.test(text);
 }
 
+function isIcmEmail(message) {
+  const text = emailSignalText(message);
+  return /\b(LSI|IcM)\s*\[\d+\]|\bSev(?:erity)?\s*\d\b|TrackingID#\d+|\[\]\s*Sev\s*\d|ACTIVE\s*\|\s*(PROD|None)\s*\|\s*Intune/i.test(text);
+}
+
+function isInternalDlEmail(message) {
+  const text = emailSignalText(message);
+  const sender = String(message.from?.address || "").toLowerCase();
+  if (!sender.endsWith("@microsoft.com") && !sender.endsWith("@service.microsoft.com")) return false;
+  return /shiproom|viva engage|monthly newsletter|internal (dl|community)|\bDL\b|notifications|distribution list|intuneengfte|IntuneSRNotf/i.test(text);
+}
+
 function seedEmailSuggestionFallbacks() {
   const currentIds = new Set(state.outlook.map(message => message.id));
   const existing = Object.fromEntries(
@@ -429,7 +447,7 @@ async function loadEmailSuggestions() {
     const result = await api("/api/outlook/suggestions");
     const suggestions = result.suggestions || {};
     for (const message of state.outlook) {
-      if (message.isMentioned || message.isMeetingRequest || message.isMeetingCancellation || isMarketingEmail(message)) suggestions[message.id] = fallbackEmailSuggestion(message);
+      if (message.isMentioned || message.isMeetingRequest || message.isMeetingCancellation || isMarketingEmail(message) || isIcmEmail(message) || isInternalDlEmail(message)) suggestions[message.id] = fallbackEmailSuggestion(message);
     }
     state.emailSuggestions = suggestions;
     renderOutlook();
