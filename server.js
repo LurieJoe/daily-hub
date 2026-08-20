@@ -593,17 +593,20 @@ async function respondToMeetingMessage(messageId, response, sendResponse, commen
   const actionMap = { accept: "accept", tentative: "tentativelyAccept", decline: "decline" };
   const action = actionMap[response];
   if (!action) throw new Error("Invalid meeting response");
-  const { event } = await resolveEventForMeetingMessage(messageId);
+  const { event, message } = await resolveEventForMeetingMessage(messageId);
+  const responseBody = Boolean(sendResponse)
+    ? { sendResponse: true, comment: comment || "" }
+    : { sendResponse: false };
   try {
     await workiq([
       "do-action",
       "--url",
       `/me/events/${graphId(event.id)}/${action}`,
       "--body",
-      JSON.stringify({ sendResponse: Boolean(sendResponse), comment: comment || "" })
+      JSON.stringify(responseBody)
     ]);
   } catch (error) {
-    if (!/405|Method Not Allowed/i.test(error.message)) throw error;
+    if (!/405|Method Not Allowed|ErrorInvalidParameter|SendResponse.*true|sendResponse.*true/i.test(error.message)) throw error;
     await respondToMeetingViaOutlookCom(message, response, sendResponse, comment);
   }
   await removeMessageFromInbox(messageId).catch(() => updateMessage(messageId, { isRead: true }));
