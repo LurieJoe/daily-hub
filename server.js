@@ -280,22 +280,11 @@ function isWorkIqEulaMessage(value = "") {
 
 function workiqRaw(args, options = {}) {
   return new Promise((resolve, reject) => {
-    const directArgs = fs.existsSync(WORKIQ_EXE)
-      ? args
-      : null;
-    const command = directArgs ? WORKIQ_EXE : process.env.COMSPEC || "cmd.exe";
-    const commandArgs = directArgs || ["/d", "/c", `call ${WORKIQ} ${args.map(cmdQuote).join(" ")}`];
-    execFile(command, commandArgs, {
-      windowsHide: true,
-      timeout: options.timeout || 60_000,
-      maxBuffer: options.maxBuffer || 8 * 1024 * 1024
-    }, (error, stdout, stderr) => {
+    const runner = fs.existsSync(WORKIQ_EXE)
+      ? runHiddenConsole(WORKIQ_EXE, args, options)
+      : runHiddenCommandLine(`call ${WORKIQ} ${args.map(cmdQuote).join(" ")}`, options);
+    runner.then(({ stdout, stderr }) => {
       const output = (stderr || stdout || "").trim();
-      if (error) {
-        const detail = output || error.message;
-        reject(new Error(detail));
-        return;
-      }
       if (!stdout && stderr) {
         reject(new Error(stderr.trim()));
         return;
@@ -305,7 +294,7 @@ function workiqRaw(args, options = {}) {
         return;
       }
       resolve(stdout);
-    });
+    }).catch(error => reject(error));
   });
 }
 
@@ -373,6 +362,88 @@ async function workiqAsk(prompt, options = {}) {
 
 function cmdQuote(value) {
   return `"${String(value).replaceAll('"', '""')}"`;
+}
+
+function vbsQuote(value) {
+  return `"${String(value).replaceAll('"', '""')}"`;
+}
+
+function runHiddenConsole(command, args = [], options = {}) {
+  return runHiddenCommandLine([command, ...args].map(cmdQuote).join(" "), options);
+}
+
+function runHiddenCommandLine(commandLine, options = {}) {
+  const tempRoot = path.join(DATA_DIR, "tmp");
+  fs.mkdirSync(tempRoot, { recursive: true });
+  const id = `hidden-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const scriptPath = path.join(tempRoot, `${id}.vbs`);
+  const stdoutPath = path.join(tempRoot, `${id}.out`);
+  const stderrPath = path.join(tempRoot, `${id}.err`);
+  const exitPath = path.join(tempRoot, `${id}.exit`);
+  const fullCommand = `%ComSpec% /d /s /c "chcp 65001 >nul & ${commandLine} > ${cmdQuote(stdoutPath)} 2> ${cmdQuote(stderrPath)}"`;
+  const script = [
+    "Set shell = CreateObject(\"WScript.Shell\")",
+    `code = shell.Run(${vbsQuote(fullCommand)}, 0, True)`,
+    "Set fso = CreateObject(\"Scripting.FileSystemObject\")",
+    `Set file = fso.CreateTextFile(${vbsQuote(exitPath)}, True)`,
+    "file.Write CStr(code)",
+    "file.Close",
+    "WScript.Quit code"
+  ].join("\r\n");
+  fs.writeFileSync(scriptPath, script, "utf8");
+  return new Promise((resolve, reject) => {
+    execFile("wscript.exe", [scriptPath], {
+      windowsHide: true,
+      timeout: options.timeout || 60_000,
+      maxBuffer: options.maxBuffer || 8 * 1024 * 1024
+    }, error => {
+      const stdout = readTempText(stdoutPath);
+      const stderr = readTempText(stderrPath);
+      cleanupTempFiles(scriptPath, stdoutPath, stderrPath, exitPath);
+      if (error) {
+        reject(new Error((stderr || stdout || error.message).trim()));
+        return;
+      }
+      resolve({ stdout, stderr });
+    });
+  });
+}
+
+function runHiddenDetached(command, args = [], cwd = ROOT) {
+  const tempRoot = path.join(DATA_DIR, "tmp");
+  fs.mkdirSync(tempRoot, { recursive: true });
+  const scriptPath = path.join(tempRoot, `detached-${Date.now()}-${Math.random().toString(16).slice(2)}.vbs`);
+  const script = [
+    "Set shell = CreateObject(\"WScript.Shell\")",
+    `shell.CurrentDirectory = ${vbsQuote(cwd)}`,
+    `shell.Run ${vbsQuote([command, ...args].map(cmdQuote).join(" "))}, 0, False`
+  ].join("\r\n");
+  fs.writeFileSync(scriptPath, script, "utf8");
+  const child = spawn("wscript.exe", [scriptPath], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true
+  });
+  child.unref();
+  setTimeout(() => cleanupTempFiles(scriptPath), 10_000).unref();
+}
+
+function readTempText(file) {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+function cleanupTempFiles(...files) {
+  for (const file of files) {
+    try {
+      fs.rmSync(file, { force: true });
+    } catch {
+      // temporary diagnostics cleanup is best-effort
+    }
+  }
 }
 
 function cleanAiText(value) {
@@ -1337,12 +1408,7 @@ function agencyListenerPids() {
 
 async function startAgencyProxy() {
   if (!fs.existsSync(AGENCY_EXE)) throw new Error(`agency.exe not found at ${AGENCY_EXE}`);
-  const child = spawn(AGENCY_EXE, ["mcp", "teams", "--transport", "http", "--port", "9100"], {
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true
-  });
-  child.unref();
+  runHiddenDetached(AGENCY_EXE, ["mcp", "teams", "--transport", "http", "--port", "9100"]);
 }
 
 async function waitForAgency() {
