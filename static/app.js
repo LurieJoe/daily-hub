@@ -2214,6 +2214,7 @@ let _currentWorkspace = localStorage.getItem(WS_KEY) || 'dashboard';
 let _wsSwitching = false;  // suppress layout saves during workspace transitions
 
 function switchWorkspace(ws) {
+    _closeTrust();
     if (ws === _currentWorkspace) return;
     // Save current workspace's layout before switching
     _saveCurrentWsLayout();
@@ -2423,7 +2424,31 @@ const LAYOUT_KEY_PREFIX = 'daily-hub-layout-v6-';
 const ADDED_SKILLS_KEY = 'daily-hub-added-skills';
 const REMOVED_TILES_KEY = 'daily-hub-removed-tiles';
 
-function _wsLayoutKey(ws) { return LAYOUT_KEY_PREFIX + (ws || _currentWorkspace); }
+// ─── Named dashboard layouts (like Win11 virtual desktops) ──────────────
+const LAYOUTS_KEY = 'daily-hub-layouts';
+const ACTIVE_LAYOUT_KEY = 'daily-hub-active-layout';
+function _loadLayouts() {
+    let list;
+    try { list = JSON.parse(localStorage.getItem(LAYOUTS_KEY) || 'null'); } catch { list = null; }
+    if (!Array.isArray(list) || !list.length) list = [{ id: 'default', name: 'Default' }];
+    if (!list.some(l => l.id === 'default')) list.unshift({ id: 'default', name: 'Default' });
+    return list;
+}
+let _layouts = _loadLayouts();
+let _activeLayout = localStorage.getItem(ACTIVE_LAYOUT_KEY) || 'default';
+if (!_layouts.some(l => l.id === _activeLayout)) _activeLayout = 'default';
+function _saveLayouts() { localStorage.setItem(LAYOUTS_KEY, JSON.stringify(_layouts)); }
+
+function _wsLayoutKey(ws) {
+    ws = ws || _currentWorkspace;
+    // Dashboard supports multiple named layouts (like virtual desktops). The
+    // 'default' layout keeps the original un-suffixed key for backward-compat;
+    // other layouts get a suffixed key so each stores its own arrangement.
+    if (ws === 'dashboard' && _activeLayout && _activeLayout !== 'default') {
+        return LAYOUT_KEY_PREFIX + 'dashboard__' + _activeLayout;
+    }
+    return LAYOUT_KEY_PREFIX + ws;
+}
 
 // Authored (HTML) tile positions, captured once before GridStack moves anything.
 // Used as the fallback position when a workspace has no saved layout for a tile.
@@ -2537,7 +2562,15 @@ function initGrid() {
 }
 
 function resetLayout() {
-    if (!confirm('Reset layout to defaults? This will remove all added skill tiles, custom positions, and workspace assignments.')) return;
+    if (!confirm('Reset layout to defaults? This will remove all added skill tiles, custom positions, named layouts, and workspace assignments.')) return;
+    // Remove every dashboard layout key (default + named) and the layout registry.
+    _layouts.forEach(l => {
+        const key = (l.id === 'default') ? LAYOUT_KEY_PREFIX + 'dashboard'
+                                         : LAYOUT_KEY_PREFIX + 'dashboard__' + l.id;
+        localStorage.removeItem(key);
+    });
+    localStorage.removeItem(LAYOUTS_KEY);
+    localStorage.removeItem(ACTIVE_LAYOUT_KEY);
     localStorage.removeItem(_wsLayoutKey('dashboard'));
     localStorage.removeItem(_wsLayoutKey('skills'));
     localStorage.removeItem(ADDED_SKILLS_KEY);
@@ -2548,6 +2581,223 @@ function resetLayout() {
     // Clean up old single-layout key if present
     localStorage.removeItem('daily-hub-layout-v5');
     location.reload();
+}
+
+// ═══ Privacy Mode ═══════════════════════════════════════════════════════
+// Hides sensitive tile content for screen sharing. Non-destructive: it only
+// overlays each sensitive tile with a placeholder; no data or layout changes.
+const PRIVACY_KEY = 'daily-hub-privacy';
+const PRIVACY_TILES = {
+    outlook: 'Outlook', teams: 'Teams', files: 'Recent Files', today: 'Today', people: 'People'
+};
+function isPrivacyOn() { return localStorage.getItem(PRIVACY_KEY) === '1'; }
+function togglePrivacy() { setPrivacy(!isPrivacyOn()); }
+function setPrivacy(on) {
+    localStorage.setItem(PRIVACY_KEY, on ? '1' : '0');
+    applyPrivacy();
+    if (typeof showToast === 'function') showToast(on ? '🔒 Privacy Mode on' : '🔓 Privacy Mode off');
+}
+function applyPrivacy() {
+    const on = isPrivacyOn();
+    const btn = document.getElementById('privacy-btn');
+    if (btn) {
+        btn.textContent = on ? '🔒 Privacy On' : '🔓 Privacy';
+        btn.classList.toggle('privacy-active', on);
+    }
+    document.querySelectorAll('.tile[data-agent]').forEach(tile => {
+        const agent = tile.getAttribute('data-agent');
+        const label = PRIVACY_TILES[agent];
+        if (!label) return;
+        let overlay = tile.querySelector(':scope > .privacy-overlay');
+        if (on) {
+            if (!overlay) {
+                overlay = document.createElement('div');
+                overlay.className = 'privacy-overlay';
+                overlay.innerHTML = `<div class="privacy-msg">🔒 ${label} hidden in Privacy Mode</div>`;
+                tile.appendChild(overlay);
+            }
+        } else if (overlay) {
+            overlay.remove();
+        }
+    });
+}
+
+// ═══ Named dashboard layouts ════════════════════════════════════════════
+function _layoutName(id) {
+    const l = _layouts.find(x => x.id === id);
+    return l ? l.name : 'Default';
+}
+function _renderLayoutControls() {
+    const nameEl = document.getElementById('layout-name');
+    if (nameEl) nameEl.textContent = _layoutName(_activeLayout);
+    const menu = document.getElementById('layout-menu');
+    if (!menu) return;
+    const items = _layouts.map(l => `
+        <div class="layout-menu-item ${l.id === _activeLayout ? 'active' : ''}" onclick="switchLayout('${escAttr(l.id)}')">
+            <span>${escHtml(l.name)}</span>
+        </div>`).join('');
+    menu.innerHTML = items + `
+        <div class="layout-menu-sep"></div>
+        <div class="layout-menu-item layout-menu-action" onclick="renameLayout()">✏️ Rename current</div>
+        <div class="layout-menu-item layout-menu-action" onclick="resetCurrentLayout()">⟲ Reset current</div>
+        <div class="layout-menu-item layout-menu-action" onclick="deleteLayout()" style="${_activeLayout === 'default' ? 'opacity:0.4;pointer-events:none' : 'color:#f87171'}">🗑️ Delete current</div>`;
+}
+function toggleLayoutMenu() {
+    const menu = document.getElementById('layout-menu');
+    if (!menu) return;
+    if (menu.classList.contains('hidden')) { _renderLayoutControls(); menu.classList.remove('hidden'); }
+    else menu.classList.add('hidden');
+}
+function _reapplyDashboard() {
+    if (_currentWorkspace !== 'dashboard') return;
+    _wsSwitching = true;
+    _applyWorkspaceAndRestore('dashboard');
+    _wsSwitching = false;
+    applyPrivacy();
+}
+function switchLayout(id) {
+    document.getElementById('layout-menu')?.classList.add('hidden');
+    if (id === _activeLayout) return;
+    if (_currentWorkspace === 'dashboard') _saveCurrentWsLayout();
+    _activeLayout = id;
+    localStorage.setItem(ACTIVE_LAYOUT_KEY, id);
+    _renderLayoutControls();
+    if (_currentWorkspace !== 'dashboard') { switchWorkspace('dashboard'); }
+    else { _reapplyDashboard(); }
+}
+function newLayout() {
+    const name = (prompt('Name for the new layout:', 'Layout ' + (_layouts.length)) || '').trim();
+    if (!name) return;
+    if (_currentWorkspace === 'dashboard') _saveCurrentWsLayout();
+    const curArrangement = localStorage.getItem(_wsLayoutKey('dashboard'));
+    const id = 'L' + Date.now().toString(36);
+    _layouts.push({ id, name });
+    _saveLayouts();
+    _activeLayout = id;
+    localStorage.setItem(ACTIVE_LAYOUT_KEY, id);
+    // Seed the new layout with the current arrangement so it starts identical.
+    if (curArrangement) localStorage.setItem(_wsLayoutKey('dashboard'), curArrangement);
+    _renderLayoutControls();
+    if (_currentWorkspace !== 'dashboard') switchWorkspace('dashboard');
+    else _reapplyDashboard();
+    if (typeof showToast === 'function') showToast(`Created layout “${name}”`);
+}
+function renameLayout() {
+    document.getElementById('layout-menu')?.classList.add('hidden');
+    const l = _layouts.find(x => x.id === _activeLayout);
+    if (!l) return;
+    const name = (prompt('Rename layout:', l.name) || '').trim();
+    if (!name) return;
+    l.name = name;
+    _saveLayouts();
+    _renderLayoutControls();
+}
+function deleteLayout() {
+    document.getElementById('layout-menu')?.classList.add('hidden');
+    if (_activeLayout === 'default') return;
+    if (!confirm(`Delete layout “${_layoutName(_activeLayout)}”? Its saved tile arrangement will be removed.`)) return;
+    localStorage.removeItem(_wsLayoutKey('dashboard'));
+    _layouts = _layouts.filter(l => l.id !== _activeLayout);
+    _saveLayouts();
+    _activeLayout = 'default';
+    localStorage.setItem(ACTIVE_LAYOUT_KEY, 'default');
+    _renderLayoutControls();
+    _reapplyDashboard();
+    if (typeof showToast === 'function') showToast('Layout deleted');
+}
+function resetCurrentLayout() {
+    document.getElementById('layout-menu')?.classList.add('hidden');
+    if (!confirm(`Reset layout “${_layoutName(_activeLayout)}” to default tile positions?`)) return;
+    localStorage.removeItem(_wsLayoutKey('dashboard'));
+    _reapplyDashboard();
+    if (typeof showToast === 'function') showToast('Layout reset');
+}
+
+// ═══ Trust view ═════════════════════════════════════════════════════════
+function showTrustView() {
+    const grid = document.getElementById('tile-grid');
+    const tv = document.getElementById('trust-view');
+    if (grid) grid.style.display = 'none';
+    if (tv) tv.classList.remove('hidden');
+    document.querySelectorAll('.ws-btn').forEach(b => b.classList.remove('ws-active'));
+    document.getElementById('trust-nav-btn')?.classList.add('ws-active');
+    loadTrustData();
+}
+function _closeTrust() {
+    const tv = document.getElementById('trust-view');
+    if (tv && !tv.classList.contains('hidden')) {
+        tv.classList.add('hidden');
+        const grid = document.getElementById('tile-grid');
+        if (grid) grid.style.display = '';
+        document.getElementById('trust-nav-btn')?.classList.remove('ws-active');
+        // Restore the active workspace button highlight.
+        document.querySelectorAll('.ws-btn').forEach(b => {
+            b.classList.toggle('ws-active', b.dataset.ws === _currentWorkspace);
+        });
+    }
+}
+async function loadTrustData() {
+    const invEl = document.getElementById('trust-inventory');
+    const filesEl = document.getElementById('trust-files');
+    try {
+        const resp = await fetch('/api/trust/inventory');
+        const data = await resp.json();
+        const rootEl = document.getElementById('trust-root');
+        if (rootEl && data.root) rootEl.textContent = '· ' + data.root;
+
+        invEl.innerHTML = `<table class="trust-table">
+            <thead><tr><th>Area</th><th>Displays</th><th>Stores locally</th><th>Sends to AI</th><th>Sensitivity</th></tr></thead>
+            <tbody>${data.inventory.map(r => `
+                <tr>
+                    <td style="font-weight:600">${escHtml(r.area)}</td>
+                    <td>${escHtml(r.displays)}</td>
+                    <td>${escHtml(r.stores)}</td>
+                    <td>${escHtml(r.sends_to_ai)}</td>
+                    <td><span class="trust-badge sev-${escAttr(r.sensitivity)}">${escHtml(r.sensitivity)}</span></td>
+                </tr>`).join('')}</tbody>
+        </table>`;
+
+        const rows = data.files.map(f => {
+            const meta = f.exists ? `${f.size_human} · ${f.item_count} item${f.item_count === 1 ? '' : 's'}` : 'not created yet';
+            const clearBtn = (f.clearable === 'none' || !f.exists)
+                ? `<button class="trust-clear-btn" disabled>—</button>`
+                : `<button class="trust-clear-btn ${f.clearable === 'data' ? 'danger' : ''}" onclick="clearTrust('${escAttr(f.name)}')" title="${f.clearable === 'data' ? 'Removes data you added' : 'Safe — rebuilds automatically'}">Clear</button>`;
+            return `<div class="trust-file-row">
+                <div class="trust-file-main">
+                    <div class="trust-file-name">${escHtml(f.label)} <span style="font-weight:400;color:var(--text-faint);font-size:0.72rem">${escHtml(f.name)}</span></div>
+                    <div class="trust-file-desc">${escHtml(f.description)}</div>
+                </div>
+                <span class="trust-badge sev-${escAttr(f.sensitivity)}">${escHtml(f.sensitivity)}</span>
+                <span class="trust-file-meta">${escHtml(meta)}</span>
+                ${clearBtn}
+            </div>`;
+        }).join('');
+        filesEl.innerHTML = rows || '<p class="tile-placeholder">No local files.</p>';
+    } catch (e) {
+        invEl.innerHTML = `<p style="color:#f87171">Failed to load: ${escHtml(e.message)}</p>`;
+        filesEl.innerHTML = '';
+    }
+}
+async function clearTrust(name) {
+    const isAll = name === 'all_caches';
+    const msg = isAll ? 'Clear all rebuildable caches now?' : `Clear “${name}”?`;
+    if (!confirm(msg)) return;
+    try {
+        const resp = await fetch('/api/trust/clear', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name })
+        });
+        const data = await resp.json();
+        if (data.ok) {
+            if (typeof showToast === 'function') showToast(`Cleared ${data.cleared.length} file${data.cleared.length === 1 ? '' : 's'}`);
+            loadTrustData();
+        } else {
+            if (typeof showToast === 'function') showToast(data.error || 'Nothing cleared');
+        }
+    } catch (e) {
+        if (typeof showToast === 'function') showToast('Clear failed: ' + e.message);
+    }
 }
 
 async function addAgent() {
@@ -3140,6 +3390,18 @@ document.addEventListener('DOMContentLoaded', () => {
     initGrid();
     addCloseButtons();
     restoreMinimizedState();
+    // Named layouts + Privacy Mode: render controls and re-apply saved state
+    // after the grid is built (tiles must exist for the privacy overlays).
+    _renderLayoutControls();
+    applyPrivacy();
+    // Close the layout dropdown when clicking outside it.
+    document.addEventListener('click', (e) => {
+        const menu = document.getElementById('layout-menu');
+        const sw = document.getElementById('layout-switcher');
+        if (menu && !menu.classList.contains('hidden') && sw && !sw.contains(e.target)) {
+            menu.classList.add('hidden');
+        }
+    });
     // Load tile data and open the event stream immediately — do NOT wait for
     // the sign-in indicator (/auth/status), which can be slow on a cold cache.
     // The auth check runs in parallel and only updates the toolbar indicator.

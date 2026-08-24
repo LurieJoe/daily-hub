@@ -56,3 +56,6 @@ people_resolve_cache.json
 
 # Stray snapshot from CRM triage skill (not part of Daily Hub)
 crm_snapshot.md
+
+daily-hub.out.log
+daily-hub.err.log

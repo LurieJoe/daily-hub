@@ -397,6 +397,7 @@ header {
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    position: relative;
     transition: border-color 0.2s, box-shadow 0.2s, background 0.25s;
     height: 100%;
 }
@@ -897,3 +898,119 @@ header {
 }
 .cs-channel:hover { background: rgba(128,128,128,0.06); }
 .cs-channel input { cursor: pointer; }
+
+/* ─── Privacy Mode ─────────────────────────────────── */
+.privacy-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 12px;
+    background: var(--tile-bg);
+    border-radius: inherit;
+}
+.privacy-overlay .privacy-msg {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    letter-spacing: 0.02em;
+}
+#privacy-btn.privacy-active {
+    background: #b91c1c !important;
+    color: #fff !important;
+}
+
+/* ─── Layout selector (header) ─────────────────────── */
+#layout-switcher { position: relative; display: inline-flex; align-items: center; gap: 2px; margin-left: 12px; }
+.layout-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    min-width: 200px;
+    background: var(--dropdown-bg);
+    border: 1px solid var(--dropdown-border);
+    border-radius: 10px;
+    padding: 6px;
+    z-index: 60;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+}
+.layout-menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 12px;
+    cursor: pointer;
+    font-size: 0.8rem;
+    border-radius: 6px;
+    color: var(--text-primary);
+}
+.layout-menu-item:hover { background: var(--dropdown-hover); }
+.layout-menu-item.active { font-weight: 700; }
+.layout-menu-item.active::after { content: '✓'; color: var(--accent); }
+.layout-menu-sep { height: 1px; background: var(--separator); margin: 5px 0; }
+.layout-menu-action { color: var(--text-muted); font-size: 0.78rem; }
+
+/* ─── Trust view ───────────────────────────────────── */
+#trust-view { color: var(--text-primary); }
+.trust-section { margin-bottom: 26px; }
+.trust-section h2 {
+    font-size: 1.05rem;
+    font-weight: 700;
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.trust-section .trust-sub { font-size: 0.8rem; color: var(--text-muted); margin-bottom: 12px; }
+.trust-card {
+    background: var(--tile-bg);
+    border: 1px solid var(--tile-border);
+    border-radius: 12px;
+    padding: 14px 16px;
+}
+.trust-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+.trust-table th {
+    text-align: left;
+    font-weight: 600;
+    color: var(--text-muted);
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--separator);
+    white-space: nowrap;
+}
+.trust-table td { padding: 8px 10px; border-bottom: 1px solid var(--item-border); vertical-align: top; }
+.trust-table tr:last-child td { border-bottom: none; }
+.trust-badge {
+    display: inline-block;
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    letter-spacing: 0.02em;
+}
+.trust-badge.sev-EUPII    { background: rgba(239,68,68,0.16); color: #f87171; }
+.trust-badge.sev-Business { background: rgba(245,158,11,0.16); color: #fbbf24; }
+.trust-badge.sev-Low      { background: rgba(52,211,153,0.16); color: #34d399; }
+.trust-badge.sev-Varies   { background: rgba(129,140,248,0.16); color: #a5b4fc; }
+.trust-file-row { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--item-border); }
+.trust-file-row:last-child { border-bottom: none; }
+.trust-file-main { flex: 1; min-width: 0; }
+.trust-file-name { font-weight: 600; font-size: 0.85rem; }
+.trust-file-desc { font-size: 0.75rem; color: var(--text-muted); margin-top: 2px; }
+.trust-file-meta { font-size: 0.72rem; color: var(--text-faint); white-space: nowrap; }
+.trust-clear-btn {
+    background: var(--btn-bg);
+    color: var(--btn-text);
+    border: 1px solid var(--tile-border);
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 0.72rem;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.trust-clear-btn:hover { background: var(--btn-hover); }
+.trust-clear-btn.danger { color: #f87171; border-color: rgba(239,68,68,0.4); }
+.trust-clear-btn:disabled { opacity: 0.4; cursor: default; }

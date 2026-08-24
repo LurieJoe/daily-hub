@@ -8,7 +8,7 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-extra.min.css">
-    <link rel="stylesheet" href="/static/style.css?v=20260707a">
+    <link rel="stylesheet" href="/static/style.css?v=20260824a">
     <script>
         tailwind.config = {
             theme: {
@@ -39,6 +39,12 @@
                 <button onclick="switchWorkspace('dashboard')" data-ws="dashboard" class="ws-btn ws-active" title="Outlook, Teams, Calendar">🏠 Dashboard</button>
                 <button onclick="switchWorkspace('skills')" data-ws="skills" class="ws-btn" title="Skills & Agents">⚡ Skills</button>
                 <button onclick="switchWorkspace('people')" data-ws="people" class="ws-btn" title="Contacts — call, chat, or email">👥 People</button>
+                <button onclick="showTrustView()" id="trust-nav-btn" data-ws="trust" class="ws-btn" title="What data is stored locally & sent to AI">🛡️ Trust</button>
+            </div>
+            <div id="layout-switcher">
+                <button onclick="toggleLayoutMenu()" id="layout-toggle" class="ws-btn" style="background:rgba(255,255,255,0.1)" title="Switch dashboard layout">🗂️ <span id="layout-name">Default</span> ▾</button>
+                <button onclick="newLayout()" class="ws-btn" style="background:rgba(255,255,255,0.1)" title="Create a new layout from the current arrangement">＋</button>
+                <div id="layout-menu" class="layout-menu hidden"></div>
             </div>
             <div style="display:flex;flex-direction:column;gap:3px;flex-shrink:0;margin-left:4px">
                 <button onclick="addAgent()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-0.5 rounded-md text-xs transition" style="text-align:center" title="Add a new tile">＋ Add Tile</button>
@@ -49,6 +55,7 @@
         </div>
         <div class="flex items-center gap-4">
             <div style="display:flex;flex-direction:column;gap:3px;flex-shrink:0">
+                <button onclick="togglePrivacy()" id="privacy-btn" class="bg-white/10 hover:bg-white/20 text-white px-3 py-0.5 rounded-md text-xs transition" style="text-align:center" title="Hide sensitive tile content for screen sharing">🔓 Privacy</button>
                 <button onclick="resetLayout()" class="bg-white/10 hover:bg-white/20 text-white px-3 py-0.5 rounded-md text-xs transition" style="text-align:center" title="Reset tile layout">⟲ Reset Layout</button>
                 <div style="position:relative">
                     <button onclick="toggleThemeMenu()" id="theme-toggle" class="bg-white/10 hover:bg-white/20 text-white px-3 py-0.5 rounded-md text-xs transition" style="width:100%;text-align:center" title="Change theme">🎨 Theme</button>
@@ -232,6 +239,30 @@
             </div></div>
         </div>
 
+    </div>
+
+    <!-- Trust view (full-page, toggled by the 🛡️ Trust header button) -->
+    <div id="trust-view" class="hidden" style="padding:16px 24px;max-width:1100px;margin:0 auto">
+        <div class="trust-section">
+            <h2>🛡️ Trust &amp; Data</h2>
+            <div class="trust-sub">Everything Daily Hub knows stays on this machine. This page shows what each feature displays, what it stores locally, and what it sends to AI-backed operations. <span id="trust-root" style="opacity:0.7"></span></div>
+        </div>
+        <div class="trust-section">
+            <h2>📊 Data inventory</h2>
+            <div class="trust-card"><div id="trust-inventory">Loading…</div></div>
+        </div>
+        <div class="trust-section">
+            <h2>💾 Local files</h2>
+            <div class="trust-sub">State stored on disk at the app root. Caches rebuild automatically; clearing data files removes content you added.</div>
+            <div class="trust-card"><div id="trust-files">Loading…</div></div>
+        </div>
+        <div class="trust-section">
+            <h2>🧹 Data controls</h2>
+            <div class="trust-card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+                <div style="font-size:0.8rem;color:var(--text-muted)">Clear every automatically-rebuilt cache (resolve cache, meeting links, triage data, drafts). Your contacts, groups, and settings are kept.</div>
+                <button class="trust-clear-btn danger" onclick="clearTrust('all_caches')">🧹 Clear all caches</button>
+            </div>
+        </div>
     </div>
 
     <!-- Add Contact Modal (People tab) -->
@@ -594,6 +625,6 @@
     <div id="toast" class="toast hidden"></div>
 
     <script src="https://cdn.jsdelivr.net/npm/gridstack@10/dist/gridstack-all.js"></script>
-    <script src="/static/app.js?v=20260721j"></script>
+    <script src="/static/app.js?v=20260824a"></script>
 </body>
 </html>
