@@ -251,15 +251,22 @@ def get_user_identity() -> dict:
         mb = mailbox_id.casefold()
         upn = (win_upn or "").casefold()
         wn = (win_name or "").casefold()
+        pretty_mailbox = _name_from_smtp(mailbox_id) if "@" in mailbox_id else mailbox_id
         # Only flag a mismatch when we can compare confidently — email vs email,
         # or display-name vs display-name. Ambiguous cases are treated as a match.
         if "@" in mb and "@" in upn:
             mismatch = mb != upn
+            # Alias vs primary-SMTP false positive: the same person may sign into
+            # Windows with one address (e.g. jolurie@) while Outlook's default
+            # store reports another (e.g. Joe.Lurie@). If the name derived from
+            # the mailbox SMTP matches the Windows display name, it's the same
+            # user — not a genuinely different mailbox — so don't warn.
+            if mismatch and wn and pretty_mailbox.casefold() == wn:
+                mismatch = False
         elif "@" not in mb and wn:
             mismatch = mb != wn
         else:
             mismatch = False
-        pretty_mailbox = _name_from_smtp(mailbox_id) if "@" in mailbox_id else mailbox_id
         # On mismatch, surface the *other* mailbox owner so it's visible; otherwise
         # show the friendlier Windows display name.
         result = {
