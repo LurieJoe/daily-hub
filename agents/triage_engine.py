@@ -297,6 +297,64 @@ def _parse_jsonl(text: str) -> list[dict]:
     return results
 
 
+# Recurring access-governance notices (Azure AD / MyAccess entitlement reminders).
+# These are low-value nags that most users clear routinely, but with no learned
+# history the AI returns "none" for them. This deterministic matcher surfaces a
+# low-confidence "delete" suggestion even before any history exists.
+_ACCESS_NOTICE_RE = re.compile(
+    r"membership\s+expir|access\s+renewal|renew\s+your\s+access|access\s+review"
+    r"|access\s+(is\s+)?expir|access\s+package|entitlement\s+expir"
+    r"|access\s+renewals?\s+required",
+    re.IGNORECASE,
+)
+
+
+def _is_access_notice(email: dict) -> bool:
+    """True if the email looks like a routine access/membership expiry reminder."""
+    text = f"{email.get('subject', '')} {(email.get('bodyPreview') or email.get('preview') or '')[:300]}"
+    return bool(_ACCESS_NOTICE_RE.search(text))
+
+
+def _heuristic_suggestions(emails: list[dict], action_log: list[dict]) -> dict:
+    """Deterministic suggestions that don't depend on learned history.
+
+    Returns {message_id: suggestion} for recurring access/membership notices.
+    Backs off entirely if the user has previously dismissed such a suggestion
+    (logged as a delete correction on a matching subject).
+    """
+    for a in action_log:
+        if a.get("action") == "dismiss_correction" and a.get("wrong_action") == "delete" \
+                and _ACCESS_NOTICE_RE.search(a.get("subject", "") or ""):
+            return {}
+
+    out = {}
+    for e in emails:
+        if not _is_access_notice(e):
+            continue
+        msg_id = e.get("id", "")
+        if not msg_id:
+            continue
+        from_raw = e.get("from", "")
+        if isinstance(from_raw, str):
+            from_addr = from_raw
+        elif isinstance(from_raw, dict):
+            from_addr = from_raw.get("emailAddress", {}).get("address", "")
+        else:
+            from_addr = ""
+        out[msg_id] = {
+            "action": "delete",
+            "reason": "Routine access/membership notice",
+            "folder": "",
+            "draft": "",
+            "confidence": "low",
+            "subject": e.get("subject", ""),
+            "from": from_addr,
+            "from_name": e.get("from_name", ""),
+            "heuristic": True,
+        }
+    return out
+
+
 def _call_copilot_triage(emails: list[dict], action_log: list[dict]) -> dict:
     """Call Copilot CLI subprocess to classify emails."""
 
@@ -373,6 +431,22 @@ Rules:
 - Use "none" only when you truly cannot find any related pattern
 - Return ONLY the JSON array, no other text"""
 
+    # Deterministic suggestions that apply regardless of learned history.
+    heur = _heuristic_suggestions(emails, action_log)
+
+    def _finalize(ai_sugs: dict) -> dict:
+        # AI suggestions win on conflict; heuristic fills the gaps the AI left as "none".
+        merged = {**heur, **ai_sugs}
+        stats = _load_stats()
+        stats["total_calls"] = stats.get("total_calls", 0) + 1
+        stats["total_suggestions"] = stats.get("total_suggestions", 0) + len(merged)
+        stats["last_call"] = datetime.now(timezone.utc).isoformat()
+        _save_stats(stats)
+        if merged:
+            SUGGESTIONS_FILE.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+            logger.info(f"[triage] Wrote {len(merged)} suggestions ({len(heur)} heuristic, {len(ai_sugs)} AI)")
+        return merged
+
     try:
         # Snapshot existing sessions so we can clean up the ephemeral one created by this call
         sessions_before = set(SESSION_STATE_DIR.iterdir()) if SESSION_STATE_DIR.is_dir() else set()
@@ -392,7 +466,7 @@ Rules:
 
         if result.returncode != 0:
             logger.error(f"[triage] Copilot CLI error: {result.stderr[:300]}")
-            return {}
+            return _finalize({})
 
         # Parse the JSONL output — find the assistant's response
         # Copilot CLI may concatenate multiple JSON objects on one line
@@ -417,23 +491,14 @@ Rules:
         # Extract JSON array from response
         suggestions = _parse_suggestions(response_text, emails)
         logger.info(f"[triage] Parsed {len(suggestions)} actionable suggestions from {len(emails)} emails")
-        # Update stats
-        stats = _load_stats()
-        stats["total_calls"] = stats.get("total_calls", 0) + 1
-        stats["total_suggestions"] = stats.get("total_suggestions", 0) + len(suggestions)
-        stats["last_call"] = datetime.now(timezone.utc).isoformat()
-        _save_stats(stats)
-        if suggestions:
-            SUGGESTIONS_FILE.write_text(json.dumps(suggestions, indent=2), encoding="utf-8")
-            logger.info(f"[triage] Generated suggestions for {len(suggestions)} emails")
-        return suggestions
+        return _finalize(suggestions)
 
     except subprocess.TimeoutExpired:
         logger.warning("[triage] Copilot CLI timed out")
-        return {}
+        return _finalize({})
     except Exception as e:
         logger.error(f"[triage] Error calling Copilot CLI: {e}")
-        return {}
+        return _finalize({})
 
 
 def _parse_suggestions(text: str, emails: list[dict]) -> dict:
