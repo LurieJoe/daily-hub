@@ -2975,6 +2975,15 @@ function addSkillTile(skillName, description) {
             iconStyle: 'background:rgba(6,182,212,0.15);color:#22d3ee',
             iconSvg: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2a1 1 0 01-.293.707L15 12.414V19a1 1 0 01-.293.707l-2 2A1 1 0 0111 21v-8.586L3.293 6.707A1 1 0 013 6V4z"/>',
         },
+        'intune-release-deck': {
+            title: 'Intune Release Deck',
+            description: 'Build a public-facing PowerPoint deck for an Intune service release from an ADO sprint query.',
+            placeholder: 'Sprint / release number (optional, e.g. 2605)',
+            launchLabel: '🚀 Build Deck',
+            inputAsContext: true,
+            iconStyle: 'background:rgba(168,85,247,0.15);color:#c084fc',
+            iconSvg: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>',
+        },
         'meeting-to-fr': {
             description: 'Extract Feature Requests from a meeting transcript.',
             placeholder: 'Paste transcript file path (C:\\Meetings\\Transcript.docx)',

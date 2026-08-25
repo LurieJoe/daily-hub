@@ -50,11 +50,41 @@ HIDDEN_SKILLS = {
 class CLILaunchRequest(BaseModel):
     session_id: Optional[str] = None
 
-
 class LaunchRequest(BaseModel):
     skill: str
     file_path: str = ""
     context: str = ""
+
+
+def _extract_description(content: str) -> str:
+    """Extract the `description` from SKILL.md YAML frontmatter.
+
+    Handles both an inline value (`description: some text`) and YAML block
+    scalars (`description: >-`, `>`, `|`, `|-`) whose text spans the following
+    indented lines. Returns a single-line, whitespace-collapsed string.
+    """
+    lines = content.splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r'^description:\s*(.*)$', line)
+        if not m:
+            continue
+        rest = m.group(1).strip()
+        # Inline value (may be quoted)
+        if rest and rest[0] not in ('>', '|'):
+            return rest.strip('"\'').strip()
+        # Block scalar — gather subsequent more-indented lines
+        block = []
+        base_indent = len(line) - len(line.lstrip())
+        for nxt in lines[i + 1:]:
+            if not nxt.strip():
+                block.append("")
+                continue
+            indent = len(nxt) - len(nxt.lstrip())
+            if indent <= base_indent:
+                break
+            block.append(nxt.strip())
+        return re.sub(r'\s+', ' ', ' '.join(block)).strip()
+    return ""
 
 
 @router.get("/list")
@@ -76,13 +106,10 @@ async def list_skills():
             try:
                 with open(skill_md, "r", encoding="utf-8") as f:
                     content = f.read(2000)
-                # Extract description from YAML frontmatter
-                m = re.search(r'description:\s*["\']?(.*?)["\']?\s*\n', content)
-                if m:
-                    desc = m.group(1).strip()
+                desc = _extract_description(content)
+                if desc:
                     # Take first sentence only
-                    desc = desc.split(". ")[0].rstrip(".") + "."
-                    description = desc
+                    description = desc.split(". ")[0].rstrip(".") + "."
             except Exception:
                 pass
         skills.append({"name": name, "description": description})
