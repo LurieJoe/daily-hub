@@ -84,6 +84,7 @@ _PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001F"
 
 _current_user_upn_cache: str | None = None
 _graph_id_by_entry_id: dict[str, str] = {}
+_graph_inbox_folder_id: str | None = None
 
 
 def _sender_smtp(msg, default: str = "unknown", allow_representing: bool = False) -> str:
@@ -162,16 +163,100 @@ def _graph_mail_record(message: dict) -> dict:
 
 async def _get_graph_inbox(top: int = 20, skip: int = 0) -> list[dict]:
     from agents.mail_mcp import search_messages
+    from datetime import timedelta
+
+    global _graph_inbox_folder_id
+    if not _graph_inbox_folder_id:
+        recent = await search_messages(
+            "?$select=id,parentFolderId,from,subject,receivedDateTime"
+            "&$orderby=receivedDateTime desc&$top=50",
+            prefer_text_body=True,
+        )
+        folder_counts: dict[str, int] = {}
+        for message in recent:
+            folder_id = message.get("parentFolderId", "")
+            if folder_id:
+                folder_counts[folder_id] = folder_counts.get(folder_id, 0) + 1
+        if not folder_counts:
+            raise RuntimeError("Could not identify the Inbox folder")
+        _graph_inbox_folder_id = max(folder_counts, key=folder_counts.get)
+        logger.info(
+            "[outlook] Identified Graph Inbox folder from recent-mail distribution"
+        )
 
     page_size = min(max(top + skip, 1), 50)
+    recent_cutoff = (
+        datetime.now(timezone.utc) - timedelta(days=14)
+    ).isoformat(timespec="seconds").replace("+00:00", "Z")
     query = (
         "?$select=id,conversationIndex,from,sender,subject,receivedDateTime,"
-        f"isRead,bodyPreview&$filter=isRead eq false&$top={page_size}"
+        "isRead,bodyPreview&$filter="
+        f"receivedDateTime ge {recent_cutoff} and "
+        f"parentFolderId eq '{_graph_inbox_folder_id}'"
+        f"&$orderby=receivedDateTime desc&$top={page_size}"
     )
     messages = await search_messages(query, prefer_text_body=True)
     records = [_graph_mail_record(message) for message in messages]
+    deleted_meetings = await asyncio.to_thread(_get_deleted_meeting_updates_sync)
+    if deleted_meetings:
+        deleted_meetings = await _enrich_mail_records(
+            deleted_meetings,
+            "?$select=id,from,sender,subject,receivedDateTime,isRead,bodyPreview"
+            "&$orderby=receivedDateTime desc&$top=50",
+        )
+        existing_ids = {record.get("id") for record in records}
+        records.extend(
+            record for record in deleted_meetings
+            if record.get("id") not in existing_ids
+        )
     records.sort(key=lambda item: item.get("receivedDateTime", ""), reverse=True)
     return records[skip:skip + top]
+
+
+@_com_serialized
+def _get_deleted_meeting_updates_sync() -> list[dict]:
+    """Read only recent meeting updates/cancellations from Deleted Items."""
+    from datetime import timedelta
+
+    ns = _get_outlook()
+    deleted = ns.GetDefaultFolder(3)
+    messages = deleted.Items
+    messages.Sort("[ReceivedTime]", True)
+    cutoff = datetime.now() - timedelta(days=7)
+    results = []
+
+    for i in range(min(25, messages.Count)):
+        msg = messages.Item(i + 1)
+        try:
+            received = msg.ReceivedTime
+            if received < cutoff:
+                break
+            message_class = getattr(msg, "MessageClass", "") or ""
+            is_request = message_class == "IPM.Schedule.Meeting.Request"
+            is_cancellation = message_class == "IPM.Schedule.Meeting.Canceled"
+            if not (is_request or is_cancellation):
+                continue
+            results.append({
+                "id": msg.EntryID,
+                "subject": msg.Subject or "(no subject)",
+                "conversationTopic": "",
+                "conversationIndex": "",
+                "from": {"emailAddress": {"address": "", "name": ""}},
+                "receivedDateTime": _com_date_to_iso(received),
+                "bodyPreview": "",
+                "isRead": msg.UnRead is False,
+                "isMeetingRequest": is_request,
+                "isMeetingResponse": False,
+                "meetingResponseType": "",
+                "isCancellation": is_cancellation,
+                "meetingInfo": {},
+                "body": {"content": "", "contentType": "text"},
+                "hasMention": False,
+                "inDeletedItems": True,
+            })
+        except Exception:
+            continue
+    return results
 
 
 def _remember_graph_id(entry_id: str, graph_message: dict) -> None:
