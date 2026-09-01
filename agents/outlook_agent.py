@@ -81,12 +81,6 @@ def _com_serialized(fn):
 _PR_SENDER_SMTP = "http://schemas.microsoft.com/mapi/proptag/0x5D01001F"
 _PR_SENT_REPRESENTING_SMTP = "http://schemas.microsoft.com/mapi/proptag/0x5D02001F"
 _PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001F"
-_PR_INTERNET_MESSAGE_ID = "http://schemas.microsoft.com/mapi/proptag/0x1035001E"
-# PR_DISPLAY_TO — semicolon-separated display names of the To recipients, read as
-# a plain string proptag off the MESSAGE. Unlike enumerating msg.Recipients (which
-# trips the OOM address-info guard on this managed device), this message-level
-# string property is not guarded, so it is safe on always-on refresh paths.
-_PR_DISPLAY_TO = "http://schemas.microsoft.com/mapi/proptag/0x0E04001F"
 
 _current_user_upn_cache: str | None = None
 _graph_id_by_entry_id: dict[str, str] = {}
@@ -124,24 +118,60 @@ def _sender_smtp(msg, default: str = "unknown", allow_representing: bool = False
     return default
 
 
-def _message_property(msg, tag: str, default: str = "") -> str:
-    """Read a non-guarded message proptag without touching protected OOM fields."""
-    try:
-        value = msg.PropertyAccessor.GetProperty(tag)
-        return str(value) if value else default
-    except Exception:
-        return default
-
-
-def _safe_sender(msg, default: str = "unknown") -> tuple[str, str]:
-    address = _sender_smtp(msg, default)
-    return address, _name_from_smtp(address) if address != default else ""
-
-
 def _graph_sender(message: dict) -> tuple[str, str]:
     sender = message.get("from") or message.get("sender") or {}
     email = sender.get("emailAddress", {}) if isinstance(sender, dict) else {}
     return email.get("address", "") or "", email.get("name", "") or ""
+
+
+def _graph_mail_record(message: dict) -> dict:
+    graph_id = message.get("id", "")
+    if graph_id:
+        _graph_id_by_entry_id[graph_id] = graph_id
+    address, name = _graph_sender(message)
+    subject = message.get("subject") or "(no subject)"
+    lowered = subject.casefold()
+    is_response = lowered.startswith(("accepted:", "declined:", "tentative:"))
+    response_type = (
+        "accepted" if lowered.startswith("accepted:")
+        else "declined" if lowered.startswith("declined:")
+        else "tentative" if lowered.startswith("tentative:")
+        else ""
+    )
+    is_cancellation = lowered.startswith(("[cancelled]", "[canceled]", "cancelled:", "canceled:"))
+    preview = message.get("bodyPreview", "") or ""
+    return {
+        "id": graph_id,
+        "subject": subject,
+        "conversationTopic": "",
+        "conversationIndex": message.get("conversationIndex", "") or "",
+        "from": {"emailAddress": {"address": address, "name": name}},
+        "receivedDateTime": message.get("receivedDateTime", "") or "",
+        "bodyPreview": preview,
+        "isRead": bool(message.get("isRead", False)),
+        "isMeetingRequest": False,
+        "isMeetingResponse": is_response,
+        "meetingResponseType": response_type,
+        "isCancellation": is_cancellation,
+        "meetingInfo": {},
+        "body": {"content": preview, "contentType": "text"},
+        "hasMention": False,
+        "inDeletedItems": False,
+    }
+
+
+async def _get_graph_inbox(top: int = 20, skip: int = 0) -> list[dict]:
+    from agents.mail_mcp import search_messages
+
+    page_size = min(max(top + skip, 1), 50)
+    query = (
+        "?$select=id,conversationIndex,from,sender,subject,receivedDateTime,"
+        f"isRead,bodyPreview&$filter=isRead eq false&$top={page_size}"
+    )
+    messages = await search_messages(query, prefer_text_body=True)
+    records = [_graph_mail_record(message) for message in messages]
+    records.sort(key=lambda item: item.get("receivedDateTime", ""), reverse=True)
+    return records[skip:skip + top]
 
 
 def _remember_graph_id(entry_id: str, graph_message: dict) -> None:
@@ -252,28 +282,6 @@ def _recipient_entry(recipient) -> dict:
     """Recipient {emailAddress:{address,name}} using only the whitelisted SMTP proptag."""
     addr = _recipient_smtp(recipient)
     return {"emailAddress": {"address": addr, "name": _name_from_smtp(addr)}}
-
-
-def _to_display_entries(msg) -> list[dict]:
-    """To-recipients as display-name entries via the non-guarded PR_DISPLAY_TO
-    message proptag.
-
-    Avoids enumerating ``msg.Recipients``, which trips the OOM address-info guard
-    on this managed device. Display names are sufficient for the message-detail
-    and Today views, so the address is intentionally left blank.
-    """
-    try:
-        raw = msg.PropertyAccessor.GetProperty(_PR_DISPLAY_TO)
-    except Exception:
-        return []
-    if not raw:
-        return []
-    out = []
-    for name in str(raw).split(";"):
-        name = name.strip()
-        if name:
-            out.append({"emailAddress": {"address": "", "name": name}})
-    return out
 
 
 def _current_user_upn() -> str:
@@ -494,12 +502,8 @@ class OutlookAgent(BaseAgent):
         self._prev_today_fp: str | None = None
 
     async def poll(self, token: str) -> list[dict]:
-        """Fetch unread metadata locally and enrich it through guard-free Mail MCP."""
-        items = await asyncio.to_thread(_poll_inbox_sync)
-        items = await _enrich_mail_records(
-            items,
-            "?$select=id,internetMessageId,from,sender,subject,receivedDateTime,isRead,bodyPreview&$filter=isRead eq false&$top=20",
-        )
+        """Fetch unread mail entirely through guard-free Mail MCP."""
+        items = await _get_graph_inbox(top=20)
         # Notify the UI if today's schedule changed (same-day meeting sent/received)
         await self._check_today_change()
         # Kick off triage in background (non-blocking)
@@ -572,14 +576,11 @@ def _poll_inbox_sync() -> list[dict]:
                         meeting_response_type = "declined"
                     elif msg_class.endswith(".Tent"):
                         meeting_response_type = "tentative"
-                _is_mtg = is_meeting_request or is_meeting_response or is_cancellation
-                sender_address, sender_name = _safe_sender(msg)
-
                 results.append({
                     "id": msg.EntryID,
                     "subject": msg.Subject or "(no subject)",
-                    "from": sender_address,
-                    "from_name": sender_name,
+                    "from": "unknown",
+                    "from_name": "",
                     "received": _com_date_to_iso(msg.ReceivedTime),
                     "preview": "",
                     "is_read": is_read,
@@ -590,7 +591,6 @@ def _poll_inbox_sync() -> list[dict]:
                     "isCancellation": is_cancellation,
                     "hasMention": False,
                     "inDeletedItems": False,
-                    "_internetMessageId": _message_property(msg, _PR_INTERNET_MESSAGE_ID),
                 })
             except Exception:
                 continue
@@ -618,13 +618,11 @@ def _poll_inbox_sync() -> list[dict]:
                     if is_read:
                         continue
                     
-                    sender_address, sender_name = _safe_sender(msg)
-                    
                     results.append({
                         "id": msg.EntryID,
                         "subject": msg.Subject or "(no subject)",
-                        "from": sender_address,
-                        "from_name": sender_name,
+                        "from": "unknown",
+                        "from_name": "",
                         "received": _com_date_to_iso(msg.ReceivedTime),
                         "preview": "",
                         "is_read": is_read,
@@ -635,7 +633,6 @@ def _poll_inbox_sync() -> list[dict]:
                         "isCancellation": is_cancellation,
                         "hasMention": False,
                         "inDeletedItems": True,
-                        "_internetMessageId": _message_property(msg, _PR_INTERNET_MESSAGE_ID),
                     })
                 except Exception:
                     continue
@@ -653,9 +650,8 @@ def _poll_inbox_sync() -> list[dict]:
 
 
 async def get_inbox(token: str = None, top: int = 20, skip: int = 0) -> list[dict]:
-    """Get inbox metadata locally and content through guard-free Mail MCP."""
-    records = await asyncio.to_thread(_get_inbox_sync, top, skip)
-    return await _enrich_mail_records(records)
+    """Get unread inbox mail entirely through guard-free Mail MCP."""
+    return await _get_graph_inbox(top=top, skip=skip)
 
 
 @_com_serialized
@@ -699,34 +695,15 @@ def _get_inbox_sync(top: int = 20, skip: int = 0) -> list[dict]:
                     meeting_response_type = "tentative"
                 else:
                     meeting_response_type = "unknown"
-            meeting_info = {}
-            if is_meeting:
-                try:
-                    appt = msg.GetAssociatedAppointment(False) if hasattr(msg, "GetAssociatedAppointment") else None
-                    if appt:
-                        start_iso = _com_date_to_iso(appt.Start)
-                        end_iso = _com_date_to_iso(appt.End)
-                        conflicts = _check_conflicts(ns, appt.Start, appt.End) if is_meeting_request else []
-                        meeting_info = {
-                            "start": start_iso,
-                            "end": end_iso,
-                            "location": getattr(appt, "Location", "") or "",
-                            "organizer": _sender_smtp(msg, "", allow_representing=False),  # meeting sender; representing SMTP is guarded
-                            "requiredAttendees": "",  # omitted: RequiredAttendees is guarded (OOM prompt)
-                            "conflicts": conflicts,
-                        }
-                except Exception:
-                    pass
-            sender_address, sender_name = _safe_sender(msg)
             results.append({
                 "id": msg.EntryID,
                 "subject": msg.Subject or "(no subject)",
-                "conversationTopic": getattr(msg, "ConversationTopic", "") or "",
-                "conversationIndex": getattr(msg, "ConversationIndex", "") or "",
+                "conversationTopic": "",
+                "conversationIndex": "",
                 "from": {
                     "emailAddress": {
-                        "address": sender_address,
-                        "name": sender_name,
+                        "address": "",
+                        "name": "",
                     }
                 },
                 "receivedDateTime": _com_date_to_iso(msg.ReceivedTime),
@@ -736,11 +713,10 @@ def _get_inbox_sync(top: int = 20, skip: int = 0) -> list[dict]:
                 "isMeetingResponse": is_meeting_response,
                 "meetingResponseType": meeting_response_type,
                 "isCancellation": is_cancellation,
-                "meetingInfo": meeting_info,
+                "meetingInfo": {},
                 "body": {"content": "", "contentType": "text"},
                 "hasMention": False,
                 "inDeletedItems": False,
-                "_internetMessageId": _message_property(msg, _PR_INTERNET_MESSAGE_ID),
             })
         except Exception:
             continue
@@ -768,34 +744,15 @@ def _get_inbox_sync(top: int = 20, skip: int = 0) -> list[dict]:
                 if msg.UnRead is False:
                     continue
                 
-                meeting_info = {}
-                try:
-                    appt = msg.GetAssociatedAppointment(False) if hasattr(msg, "GetAssociatedAppointment") else None
-                    if appt:
-                        start_iso = _com_date_to_iso(appt.Start)
-                        end_iso = _com_date_to_iso(appt.End)
-                        conflicts = []  # Disable conflict checking to avoid hangs
-                        meeting_info = {
-                            "start": start_iso,
-                            "end": end_iso,
-                            "location": getattr(appt, "Location", "") or "",
-                            "organizer": _sender_smtp(msg, "", allow_representing=False),  # meeting sender; representing SMTP is guarded
-                            "requiredAttendees": "",  # omitted: RequiredAttendees is guarded (OOM prompt)
-                            "conflicts": conflicts,
-                        }
-                except Exception:
-                    pass
-                sender_address, sender_name = _safe_sender(msg)
-                
                 results.append({
                     "id": msg.EntryID,
                     "subject": msg.Subject or "(no subject)",
-                    "conversationTopic": getattr(msg, "ConversationTopic", "") or "",
-                    "conversationIndex": getattr(msg, "ConversationIndex", "") or "",
+                    "conversationTopic": "",
+                    "conversationIndex": "",
                     "from": {
                         "emailAddress": {
-                            "address": sender_address,
-                            "name": sender_name,
+                            "address": "",
+                            "name": "",
                         }
                     },
                     "receivedDateTime": _com_date_to_iso(msg.ReceivedTime),
@@ -805,11 +762,10 @@ def _get_inbox_sync(top: int = 20, skip: int = 0) -> list[dict]:
                     "isMeetingResponse": False,
                     "meetingResponseType": "",
                     "isCancellation": is_cancellation,
-                    "meetingInfo": meeting_info,
+                    "meetingInfo": {},
                     "body": {"content": "", "contentType": "text"},
                     "hasMention": False,
                     "inDeletedItems": True,
-                    "_internetMessageId": _message_property(msg, _PR_INTERNET_MESSAGE_ID),
                 })
             except Exception:
                 continue
@@ -823,9 +779,17 @@ def _get_inbox_sync(top: int = 20, skip: int = 0) -> list[dict]:
 
 async def get_message(token: str = None, message_id: str = "") -> dict:
     """Get a full message through Mail MCP without protected Outlook reads."""
-    local = await asyncio.to_thread(_get_message_sync, message_id)
     graph_id = _graph_id_by_entry_id.get(message_id)
+    if not graph_id and message_id.startswith("AAMk"):
+        graph_id = message_id
+        _graph_id_by_entry_id[message_id] = message_id
+    local = {
+        "subject": "(no subject)",
+        "receivedDateTime": "",
+        "isRead": False,
+    }
     if not graph_id:
+        local = await asyncio.to_thread(_get_message_sync, message_id)
         await _enrich_mail_records([local])
         graph_id = _graph_id_by_entry_id.get(message_id)
     if not graph_id:
@@ -857,21 +821,19 @@ async def get_message(token: str = None, message_id: str = "") -> dict:
 def _get_message_sync(entry_id: str) -> dict:
     ns = _get_outlook()
     msg = ns.GetItemFromID(entry_id)
-    sender_address, sender_name = _safe_sender(msg, "")
     return {
         "id": msg.EntryID,
         "subject": msg.Subject or "(no subject)",
         "from": {
             "emailAddress": {
-                "address": sender_address,
-                "name": sender_name,
+                "address": "",
+                "name": "",
             }
         },
         "toRecipients": [],
         "receivedDateTime": _com_date_to_iso(msg.ReceivedTime),
         "body": {"content": "", "contentType": "text"},
         "isRead": msg.UnRead is False,
-        "_internetMessageId": _message_property(msg, _PR_INTERNET_MESSAGE_ID),
     }
 
 
@@ -1004,7 +966,15 @@ def _process_cancellation_sync(entry_id: str) -> bool:
 
 
 async def delete_email(message_id: str = "") -> bool:
-    """Delete (move to Deleted Items) via local Outlook."""
+    """Delete Graph-backed messages without touching protected Outlook fields."""
+    graph_id = _graph_id_by_entry_id.get(message_id)
+    if not graph_id and message_id.startswith("AAMk"):
+        graph_id = message_id
+    if graph_id:
+        from agents.mail_mcp import delete_message
+        await delete_message(graph_id)
+        _recently_deleted[message_id] = time.time()
+        return True
     return await asyncio.to_thread(_delete_sync, message_id)
 
 
@@ -1368,7 +1338,7 @@ def _get_sent_awaiting_reply_sync() -> list[dict]:
                 results.append({
                     "id": msg.EntryID,
                     "subject": msg.Subject or "(no subject)",
-                    "to": _to_display_entries(msg),  # PR_DISPLAY_TO — avoids the guarded Recipients enumeration
+                    "to": [],
                     "sentDateTime": _com_date_to_iso(sent_date),
                 })
             except Exception:
@@ -1404,14 +1374,13 @@ def _get_flagged_emails_sync() -> list[dict]:
                 if flag_status != 2:
                     continue
                 
-                sender_address, sender_name = _safe_sender(msg)
                 results.append({
                     "id": msg.EntryID,
                     "subject": msg.Subject or "(no subject)",
                     "from": {
                         "emailAddress": {
-                            "address": sender_address,
-                            "name": sender_name,
+                            "address": "",
+                            "name": "",
                         }
                     },
                     "receivedDateTime": _com_date_to_iso(msg.ReceivedTime),
