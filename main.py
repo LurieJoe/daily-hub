@@ -13,6 +13,7 @@ from sse_starlette.sse import EventSourceResponse
 from config import settings
 from agents.base import subscribe, unsubscribe
 from agents.outlook_agent import OutlookAgent
+from agents.mail_mcp import start_mail_proxy, stop_mail_proxy
 from agents.triage_engine import get_triage_stats
 from routers import auth_router, outlook_router, teams_router, skills_router, files_router, launcher_router, people_router, trust_router
 
@@ -28,6 +29,7 @@ all_agents = [outlook_agent]
 async def lifespan(app: FastAPI):
     """Start agents on app startup, stop on shutdown."""
     logger.info("Daily Hub starting...")
+    await start_mail_proxy()
     await outlook_agent.start(lambda: None)  # COM-based, no token needed
     await teams_router.start_agency_proxy()
     # Warm the Teams chats cache in the background so the user's first view is
@@ -41,6 +43,7 @@ async def lifespan(app: FastAPI):
     channel_autoreply.stop_autoreply_loop()
     for agent in all_agents:
         await agent.stop()
+    stop_mail_proxy()
     teams_router.stop_agency_proxy()
 
 

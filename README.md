@@ -28,7 +28,7 @@ Open **http://localhost:5050** — that's it.
 
 ### Default Tiles
 
-- **Outlook** — works immediately (talks to your desktop Outlook via COM)
+- **Outlook** — works immediately (guard-free mail reads through agency.exe; local calendar/tasks through Outlook)
 - **Teams** — works immediately (connects via agency.exe MCP proxy — no app registration needed)
 - **Today** — daily command center with calendar, conflicts, tasks (Microsoft To Do), clickable meetings, and AI-powered priorities
 - **Recent Files** — your recent Microsoft 365 documents from corporate OneDrive (zero-auth, opens with one click)
@@ -50,7 +50,8 @@ If the server was left running from a previous session, `main.py` automatically 
 ### 📧 Outlook Inbox
 - **Live inbox** with unread count badge, polling every 60 seconds
 - **Auto-refresh on wake** — detects when you return after sleep/lock and refreshes automatically
-- **COM thread safety** — all Outlook COM calls serialized through a global lock, preventing hangs from concurrent access (poll loop, triage, calendar, manual actions)
+- **No Outlook security prompts for mail reads** — inbox previews, full bodies, sender details, and AI triage input come through Microsoft's authenticated Mail MCP service instead of protected Outlook Object Model properties
+- **COM thread safety** — remaining local Outlook calls are serialized through a global lock, preventing hangs from concurrent calendar, task, and manual-action access
 - **Stable action targeting** — all email actions (delete, move, reply, etc.) use message IDs instead of array indices, preventing wrong-email bugs when inbox refreshes between click and action
 - **Render generation guard** — prevents stale async triage suggestion fetches from overwriting newer inbox renders
 - **Send, reply, delete, move** emails directly from the dashboard
@@ -164,7 +165,8 @@ If the server was left running from a previous session, `main.py` automatically 
 
 | Agent | Auth Method | Setup |
 |-------|------------|-------|
-| **Outlook** | COM automation (local Outlook app) | None — just have Outlook running |
+| **Outlook mail** | agency.exe Mail MCP proxy (uses existing auth) | None — agency.exe handles auth automatically |
+| **Outlook calendar/tasks** | COM automation (local Outlook app) | None — just have Outlook running |
 | **Teams** | agency.exe MCP proxy (uses existing auth) | None — agency.exe handles auth automatically |
 
 ---
@@ -185,14 +187,14 @@ If the server was left running from a previous session, `main.py` automatically 
 │            FastAPI (localhost:5050)                        │
 │  ┌──────────┐ ┌──────────┐ ┌──────────────┐ ┌──────────┐ │
 │  │ Outlook  │ │  Teams   │ │   Triage     │ │  Files   │ │
-│  │  Agent   │ │  Proxy   │ │   Engine     │ │  Agent   │ │
-│  │  (COM)   │ │(agency)  │ │(Copilot CLI) │ │(local FS)│ │
+│  │Mail/COM  │ │  Proxy   │ │   Engine     │ │  Agent   │ │
+│  │  Agent   │ │(agency)  │ │(Copilot CLI) │ │(local FS)│ │
 │  └────┬─────┘ └────┬─────┘ └──────┬───────┘ └────┬─────┘ │
 │       │ pywin32     │ HTTP/9100   │ subproc       │ os    │
 └───────┼─────────────┼─────────────┼───────────────┼──────┘
         ▼             ▼             ▼               ▼
-  Desktop Outlook  agency.exe   Copilot CLI    Windows Recent
-                   (MCP Teams)                  + OneDrive
+ Outlook + Mail MCP agency.exe  Copilot CLI    Windows Recent
+                     (Teams)                    + OneDrive
 ```
 
 ---
@@ -201,7 +203,7 @@ If the server was left running from a previous session, `main.py` automatically 
 
 | Service | Polls Every | What It Does |
 |---------|------------|-------------|
-| **Outlook** | 60s | Unread inbox + Deleted Items meeting requests via COM. Send, reply, delete, move. Meeting handling with optional response sending. @mention detection. |
+| **Outlook** | 60s | Guard-free inbox/body reads via Mail MCP, AI triage, and local COM for calendar/tasks and compatible message actions. |
 | **Teams** | 15s | Chat list and messages via agency.exe MCP proxy on port 9100. Send messages, AI compose, hide chats. Server-side caching, auto-recovery, proactive recycling. |
 | **Triage** | Per poll | AI-powered email triage via Copilot CLI. Learns from user actions. OOF-aware. |
 | **Today** | On-demand | Daily command center with parallel AI: conflicts, schedule, action emails, meeting prep, priorities. Plus tasks (Microsoft To Do via COM) and clickable meetings with Teams join links. |
@@ -300,7 +302,8 @@ daily-hub/
 │
 ├── agents/
 │   ├── base.py              # Base agent class, SSE pub/sub
-│   ├── outlook_agent.py     # Outlook COM polling and actions
+│   ├── outlook_agent.py     # Mail MCP reads plus local Outlook actions
+│   ├── mail_mcp.py          # Authenticated guard-free mailbox proxy
 │   ├── calendar_agent.py    # Calendar conflicts, next workday calc, tentative filtering, meeting join links
 │   ├── tasks_agent.py       # Outlook Tasks / Microsoft To Do via COM (get/create/complete)
 │   ├── files_agent.py       # Recent corporate-OneDrive M365 files (Windows Recent + OneDrive, zero-auth)
@@ -357,7 +360,7 @@ Teams chat works through **agency.exe**, a local MCP (Model Context Protocol) se
 
 - **Python 3.10+** (use the **64-bit / x64** build — see Troubleshooting if you're on a Windows ARM64 device)
 - **Microsoft Outlook** desktop app (must be running)
-- **agency.exe** for Teams chat (installed via GitHub Copilot CLI)
+- **agency.exe** for Outlook mail and Teams chat (installed via GitHub Copilot CLI)
 - **GitHub Copilot CLI** for AI triage and skill tiles (optional but recommended)
 
 ---
@@ -383,4 +386,3 @@ python -c "import sysconfig; print(sysconfig.get_platform())"
 **Alternative — compile from source:** Keep ARM64 Python but install [Rust](https://rustup.rs) and the Visual Studio C++ Build Tools, then re-run setup. Slower and heavier; the x64 route above is simpler.
 
 > Note: the Teams tile also needs **agency.exe** (installed via GitHub Copilot CLI / WorkIQ). If setup reports `agency.exe not found`, install that separately — it's independent of the Python architecture issue above.
-
