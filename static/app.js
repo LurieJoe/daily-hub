@@ -891,6 +891,7 @@ async function launchSkill(skill, filePath, context) {
             body: JSON.stringify({ skill, file_path: filePath || '', context: context || '' }),
         });
         if (resp.ok) {
+            clearSkillTileInput(skill);
             showToast(`Launched ${skill} in terminal`);
         } else {
             const err = await resp.json();
@@ -3056,11 +3057,15 @@ function addSkillTile(skillName, description) {
     }
 }
 
+function clearSkillTileInput(skillName) {
+    const inputField = document.getElementById(`skill-path-${skillName}`);
+    if (inputField) inputField.value = '';
+    return Boolean(inputField);
+}
+
 function refreshSkillTile(skillName) {
     // Clear the input field for the skill
-    const inputField = document.getElementById(`skill-path-${skillName}`);
-    if (inputField) {
-        inputField.value = '';
+    if (clearSkillTileInput(skillName)) {
         showToast(`Tile refreshed`);
     }
 }
